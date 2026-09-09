@@ -1,0 +1,3304 @@
+---
+title: "Resumen de estudio — ISLR, capítulos 1 a 5"
+subtitle: "An Introduction to Statistical Learning, 2nd edition (June 2023 corrected)"
+author: "Guía de estudio para el control de lectura"
+date: today
+lang: es
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    number-sections: true
+    code-fold: true
+    smooth-scroll: true
+    html-math-method: katex
+    theme: cosmo
+    css: estilos_resumen_islr.css
+    embed-resources: true
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+# Cómo usar este resumen
+
+Este documento está construido **a partir del PDF `ISLRv2_corrected_June_2023.pdf`** y está pensado como material de estudio, no como sustituto de la lectura. Se priorizan:
+
+- definiciones que pueden aparecer en preguntas conceptuales;
+- fórmulas y su interpretación;
+- diferencias entre métodos;
+- supuestos y consecuencias;
+- gráficos y tablas importantes del libro;
+- conexiones entre capítulos;
+- ejemplos numéricos del propio libro cuando ayudan a fijar una idea.
+
+> **Sobre figuras y tablas:** para evitar reproducir extensamente material gráfico protegido del libro, se indican las referencias del tipo **[Figura 2.12, cap. 2, §2.2.2]** o **[Tabla 3.2, cap. 3, §3.1.3]**. Conviene abrir el PDF y mirar esas figuras mientras estudias. Cuando una tabla contiene cantidades especialmente útiles para comprender el concepto, se resume su mensaje en texto o se presenta una tabla de elaboración propia.
+
+## Mapa general de los cinco capítulos
+
+| Capítulo | Tema central | Pregunta que intenta responder |
+|---|---|---|
+| 1 | Introducción | ¿Qué es el aprendizaje estadístico y para qué sirve? |
+| 2 | Statistical Learning | ¿Cómo aprendemos una función y cómo evaluamos si aprende bien? |
+| 3 | Regresión lineal | ¿Cómo modelamos una respuesta cuantitativa mediante predictores? |
+| 4 | Clasificación | ¿Cómo predecimos una respuesta cualitativa y sus probabilidades? |
+| 5 | Resampling | ¿Cómo estimamos el error de test y la incertidumbre usando los datos disponibles? |
+
+La secuencia conceptual es importante:
+
+**datos → función desconocida → estimación → entrenamiento → predicción → error de test → selección del método.**
+
+---
+
+# Capítulo 1 — Introduction
+
+## 1.1. Qué es el aprendizaje estadístico
+
+El libro define el **statistical learning** como un conjunto amplio de herramientas para comprender datos.
+
+Hay dos grandes escenarios:
+
+- **Aprendizaje supervisado:** tenemos predictores $X$ y una respuesta $Y$. Buscamos aprender una relación entre ambos.
+- **Aprendizaje no supervisado:** observamos $X$, pero no tenemos una respuesta $Y$. Buscamos relaciones, estructura o grupos dentro de los datos.
+
+La distinción no es simplemente técnica: determina qué tipo de problema podemos plantear.
+
+### Ejemplo del Wage data set
+
+El libro utiliza datos salariales para mostrar que una misma variable puede servir para diferentes objetivos.
+
+En el **Wage data set**, el salario se estudia en relación con:
+
+- edad;
+- educación;
+- año;
+- otras características individuales.
+
+La **Figura 1.1, cap. 1, pp. 1–2** es importante.
+
+**Qué muestra:**
+
+1. **Salario vs. edad:** el salario promedio aumenta con la edad hasta aproximadamente los 60 años y luego disminuye.
+2. **Salario vs. año:** existe un aumento lento y aproximadamente lineal entre 2003 y 2009.
+3. **Salario vs. educación:** los niveles educativos más altos están asociados, en promedio, con salarios mayores.
+
+### Idea importante
+
+Que exista una relación promedio entre $X$ e $Y$ **no significa que podamos predecir perfectamente $Y$ para un individuo**.
+
+Hay variabilidad alrededor de la relación promedio.
+
+Esto anticipa una idea fundamental de todo el libro:
+
+> **La predicción tiene un componente inevitable de incertidumbre.**
+
+**Referencia visual:** [Figura 1.1, cap. 1, pp. 1–2].
+
+---
+
+## 1.2. Advertising data
+
+El **Advertising data set** contiene información de 200 mercados:
+
+- ventas del producto;
+- presupuesto de publicidad en TV;
+- presupuesto en radio;
+- presupuesto en newspaper.
+
+La motivación es plantear preguntas de tipo estadístico:
+
+1. ¿Existe una asociación entre publicidad y ventas?
+2. ¿Qué tan fuerte es?
+3. ¿Qué medios están asociados con las ventas?
+4. ¿Cuánto cambia la respuesta ante un cambio en cada predictor?
+5. ¿Qué tan bien podemos predecir ventas futuras?
+6. ¿La relación es aproximadamente lineal?
+7. ¿Existe una interacción o "sinergia" entre medios?
+
+La **Figura 2.1, cap. 2, §2.1** continúa este ejemplo.
+
+### Asociación vs. causalidad
+
+El libro plantea el problema como una relación entre publicidad y ventas. Es importante no confundir automáticamente:
+
+$$
+X \text{ asociado con } Y
+$$
+
+con
+
+$$
+X \text{ causa } Y.
+$$
+
+El análisis de aprendizaje estadístico se concentra principalmente en **modelar y predecir**, no en establecer causalidad.
+
+---
+
+## 1.3. Credit Card data
+
+El **Credit data set** contiene información sobre usuarios de tarjetas de crédito, incluyendo:
+
+- balance;
+- age;
+- cards;
+- education;
+- income;
+- limit;
+- rating;
+- variables cualitativas como student, own, status y region.
+
+El libro lo utiliza posteriormente para introducir:
+
+- regresión múltiple;
+- variables cualitativas;
+- interacciones;
+- problemas de colinealidad.
+
+**Referencia:** [Figura 3.6, cap. 3, §3.3.1].
+
+---
+
+## 1.4. Una breve historia del aprendizaje estadístico
+
+El libro ubica históricamente algunas técnicas:
+
+| Época aproximada | Desarrollo destacado |
+|---|---|
+| comienzos del siglo XIX | mínimos cuadrados / regresión lineal |
+| 1936 | análisis discriminante lineal |
+| década de 1940 | regresión logística |
+| década de 1970 | generalized linear models |
+| década de 1980 | árboles, GAM, redes neuronales |
+| década de 1990 | support vector machines |
+| actualidad | gran expansión de métodos computacionales y aprendizaje estadístico |
+
+El mensaje histórico no es memorístico: muestra que el crecimiento del campo está muy ligado al aumento de la capacidad computacional.
+
+---
+
+## 1.5. Notación básica
+
+El libro utiliza:
+
+- $n$: número de observaciones;
+- $p$: número de variables disponibles como predictores;
+- $x_{ij}$: valor del predictor $j$ para la observación $i$;
+- $X$: matriz $n\times p$ de predictores;
+- $x_i$: vector de predictores correspondiente a la observación $i$;
+- $y_i$: respuesta de la observación $i$.
+
+La matriz de datos se representa como
+
+$$
+X =
+\begin{pmatrix}
+x_{11} & x_{12} & \cdots & x_{1p}\\
+x_{21} & x_{22} & \cdots & x_{2p}\\
+\vdots & \vdots & \ddots & \vdots\\
+x_{n1} & x_{n2} & \cdots & x_{np}
+\end{pmatrix}.
+$$
+
+Cada fila representa una observación y cada columna una variable.
+
+En particular:
+
+$$
+x_i =
+\begin{pmatrix}
+x_{i1}\\
+x_{i2}\\
+\vdots\\
+x_{ip}
+\end{pmatrix}.
+$$
+
+El libro evita usar álgebra matricial salvo cuando resulta conveniente.
+
+---
+
+## 1.6. Data sets del libro
+
+La **Tabla 1.1, cap. 1, p. 14** resume los conjuntos de datos usados a lo largo del libro.
+
+Algunos especialmente relevantes para los capítulos 1–5:
+
+| Data set | Uso principal |
+|---|---|
+| Wage | salarios, regresión |
+| Advertising | publicidad y ventas, regresión |
+| Credit | deuda y características de clientes |
+| Default | clasificación de default |
+| Auto | regresión y cross-validation |
+| Portfolio | bootstrap |
+| Smarket / Weekly | clasificación de mercados |
+| Bikeshare | modelos para conteos |
+
+---
+
+# Capítulo 2 — Statistical Learning
+
+## 2.1. La idea central: aprender una función
+
+El punto de partida es:
+
+$$
+Y = f(X) + \varepsilon.
+$$
+
+Aquí:
+
+- $X$: predictor o conjunto de predictores;
+- $Y$: respuesta;
+- $f$: función desconocida que relaciona $X$ con $Y$;
+- $\varepsilon$: término de error aleatorio.
+
+El objetivo es estimar $f$:
+
+$$
+\hat f \approx f.
+$$
+
+Luego usamos:
+
+$$
+\hat Y = \hat f(X)
+$$
+
+para predecir una respuesta.
+
+### ¿Por qué existe $\varepsilon$?
+
+Porque aun conociendo $X$, puede existir variabilidad en $Y$ que no podemos explicar con los predictores disponibles.
+
+El libro llama a este componente **irreducible error**.
+
+Una forma conceptual de pensarlo:
+
+$$
+\boxed{\text{error total} =
+\text{error reducible} + \text{error irreducible}}
+$$
+
+El error reducible está relacionado con nuestra estimación de $f$; el irreducible pertenece al proceso generador de los datos.
+
+---
+
+## 2.2. ¿Por qué estimar $f$?
+
+El libro distingue dos grandes objetivos:
+
+### A. Predicción
+
+Nos interesa obtener $\hat Y$ lo más cerca posible de $Y$.
+
+No necesariamente nos interesa interpretar exactamente cómo funciona $f$.
+
+### B. Inferencia
+
+Nos interesa comprender:
+
+- qué variables están asociadas con $Y$;
+- qué dirección tiene la asociación;
+- cuánto cambia $Y$ cuando cambia un predictor;
+- qué variables parecen importantes.
+
+### Predicción vs. inferencia
+
+| Objetivo | Prioridad |
+|---|---|
+| Predicción | minimizar error futuro |
+| Inferencia | comprender relación entre variables |
+| Predicción | flexibilidad puede ser útil |
+| Inferencia | interpretabilidad suele ser más importante |
+
+El libro insiste en que **el mejor método depende del objetivo**.
+
+---
+
+# 2.3. ¿Cómo estimamos $f$?
+
+El libro distingue entre métodos:
+
+## Paramétricos
+
+Se asume previamente una forma funcional para $f$.
+
+Ejemplo:
+
+$$
+f(X)=\beta_0+\beta_1X_1+\cdots+\beta_pX_p.
+$$
+
+Entonces no necesitamos estimar una función arbitraria: solo necesitamos estimar $p+1$ parámetros.
+
+### Ventajas
+
+- simplifican el problema;
+- suelen requerir menos datos;
+- son interpretables.
+
+### Desventajas
+
+Si la forma asumida es incorrecta, el modelo puede presentar **sesgo**.
+
+---
+
+## No paramétricos
+
+No se impone una forma funcional específica sobre $f$.
+
+La idea es dejar que los datos determinen una forma más flexible.
+
+### Ventaja
+
+Pueden representar relaciones mucho más complejas.
+
+### Desventaja
+
+Necesitan más observaciones y pueden tener mayor varianza.
+
+---
+
+## Dos fuentes de error al elegir flexibilidad
+
+Un modelo demasiado rígido puede tener:
+
+$$
+\text{alto sesgo + baja varianza}.
+$$
+
+Uno demasiado flexible puede tener:
+
+$$
+\text{bajo sesgo + alta varianza}.
+$$
+
+Esto prepara el terreno para el **bias-variance trade-off**.
+
+---
+
+# 2.4. Flexibilidad e interpretabilidad
+
+La **Figura 2.7, cap. 2, §2.1.3, p. 25** resume visualmente el compromiso.
+
+Orden conceptual aproximado:
+
+**Least Squares → Lasso → GAM → Trees → Bagging/Boosting → SVM → Deep Learning**
+
+A medida que aumenta la flexibilidad, en general:
+
+- aumenta la capacidad de representar relaciones complejas;
+- disminuye la interpretabilidad.
+
+Pero **más flexibilidad no significa automáticamente mejor predicción**.
+
+Si el modelo se vuelve demasiado flexible, puede ajustarse al ruido del conjunto de entrenamiento.
+
+---
+
+# 2.5. Overfitting
+
+**Overfitting** ocurre cuando un método se adapta demasiado al conjunto de entrenamiento y termina teniendo mal desempeño sobre observaciones nuevas.
+
+Una característica importante:
+
+$$
+\text{training error} \downarrow
+$$
+
+cuando aumenta la flexibilidad.
+
+Pero el:
+
+$$
+\text{test error}
+$$
+
+puede primero disminuir y luego aumentar.
+
+Esto produce la famosa forma de **U** del error de test.
+
+**Referencias:** [Figuras 2.9–2.11, cap. 2, §2.2.1].
+
+### Regla conceptual
+
+> Un ajuste perfecto al entrenamiento no es evidencia de un buen modelo predictivo.
+
+El libro señala además que normalmente:
+
+$$
+\text{training MSE} \leq \text{test MSE}.
+$$
+
+---
+
+# 2.6. Supervised vs. unsupervised learning
+
+## Supervisado
+
+Tenemos:
+
+$$
+(x_i,y_i),\qquad i=1,\ldots,n.
+$$
+
+Buscamos una función que relacione $X$ con $Y$.
+
+Ejemplos:
+
+- regresión lineal;
+- regresión logística;
+- LDA;
+- KNN.
+
+## No supervisado
+
+Tenemos:
+
+$$
+x_1,\ldots,x_n
+$$
+
+pero no $y_i$.
+
+No podemos hacer regresión porque no existe una respuesta que predecir.
+
+Podemos buscar:
+
+- agrupamientos;
+- relaciones entre variables;
+- estructura de los datos.
+
+### Clustering
+
+El libro usa como ejemplo un conjunto con tres grupos.
+
+**Referencia:** [Figura 2.8, cap. 2, §2.1.4, p. 27].
+
+Cuando los grupos están bien separados, el clustering es relativamente sencillo. Cuando existe mucho solapamiento, identificar los grupos es más difícil.
+
+---
+
+# 2.7. Regresión vs. clasificación
+
+## Regresión
+
+La respuesta es cuantitativa.
+
+Ejemplos:
+
+- salario;
+- precio;
+- temperatura;
+- ventas.
+
+## Clasificación
+
+La respuesta es cualitativa/categórica.
+
+Ejemplos:
+
+- default: sí/no;
+- enfermedad: sí/no;
+- clase A/B/C.
+
+La diferencia no siempre es completamente rígida: algunos métodos pueden utilizarse en ambos contextos.
+
+---
+
+# 2.8. K-nearest neighbors
+
+KNN es uno de los primeros métodos concretos introducidos por el libro.
+
+Para predecir $Y$ en un punto $x_0$:
+
+1. se identifican las $K$ observaciones del entrenamiento más cercanas a $x_0$;
+2. en regresión, se promedian sus respuestas;
+3. en clasificación, se asigna la clase mayoritaria.
+
+### Distancia euclídea
+
+Para dos observaciones $x_i$ y $x_0$:
+
+$$
+d(x_i,x_0)=
+\sqrt{
+\sum_{j=1}^{p}(x_{ij}-x_{0j})^2
+}.
+$$
+
+### Efecto de $K$
+
+- $K$ pequeño → método más flexible → menor sesgo, mayor varianza.
+- $K$ grande → método menos flexible → mayor sesgo, menor varianza.
+
+En el extremo:
+
+$$
+K=1
+$$
+
+es muy flexible.
+
+Si $K=n$, todos los puntos participan y la predicción es muy poco flexible.
+
+**Referencia:** [Figura 2.17, cap. 2, §2.2.3, p. 42].
+
+---
+
+# 2.9. Evaluación del ajuste
+
+## Regression: MSE
+
+El error cuadrático medio de entrenamiento:
+
+$$
+MSE_{\text{train}}
+=
+\frac{1}{n}
+\sum_{i=1}^{n}
+(y_i-\hat f(x_i))^2.
+$$
+
+En un conjunto de test:
+
+$$
+MSE_{\text{test}}
+=
+\frac{1}{n_{\text{test}}}
+\sum_{i\in test}
+(y_i-\hat f(x_i))^2.
+$$
+
+**Importante:** el objetivo real es el desempeño sobre datos nuevos, no minimizar simplemente el error de entrenamiento.
+
+---
+
+# 2.10. Bias-Variance Trade-Off
+
+Una de las fórmulas más importantes del capítulo:
+
+$$
+E\left[
+(Y_0-\hat f(X_0))^2
+\right]
+=
+\operatorname{Var}(\hat f(X_0))
++
+\left[
+\operatorname{Bias}(\hat f(X_0))
+\right]^2
++
+\operatorname{Var}(\varepsilon).
+$$
+
+Es la **descomposición del error cuadrático esperado de test**.
+
+## Interpretación
+
+| Componente | Significado |
+|---|---|
+| $\operatorname{Var}(\hat f(X_0))$ | cuánto cambia $\hat f$ al cambiar el conjunto de entrenamiento |
+| $Bias(\hat f(X_0))^2$ | error sistemático por aproximar mal $f$ |
+| $\operatorname{Var}(\varepsilon)$ | ruido irreducible |
+
+Por tanto:
+
+$$
+\boxed{
+\text{Test MSE}
+=
+\text{Variance}
++
+\text{Bias}^2
++
+\text{Irreducible Error}
+}
+$$
+
+### Con la flexibilidad
+
+En general:
+
+- flexibilidad ↑ → bias ↓;
+- flexibilidad ↑ → variance ↑.
+
+La elección óptima aparece cuando la reducción de bias deja de compensar el aumento de variance.
+
+**Referencia clave:** [Figura 2.12, cap. 2, §2.2.2, p. 36].
+
+---
+
+# 2.11. Clasificación y error
+
+Para clasificación, el error de entrenamiento es:
+
+$$
+\frac{1}{n}
+\sum_{i=1}^{n}
+I(y_i\neq \hat y_i).
+$$
+
+Donde:
+
+$$
+I(y_i\neq\hat y_i)=
+\begin{cases}
+1,& y_i\neq\hat y_i,\\
+0,& y_i=\hat y_i.
+\end{cases}
+$$
+
+El error de test se define de forma análoga sobre observaciones nuevas.
+
+---
+
+# 2.12. Bayes Classifier
+
+El **Bayes classifier** asigna cada observación a la clase con mayor probabilidad condicional:
+
+$$
+\hat Y =
+\arg\max_k
+P(Y=k\mid X=x_0).
+$$
+
+Este clasificador minimiza el error de clasificación esperado.
+
+Pero en la práctica no conocemos las probabilidades verdaderas:
+
+$$
+P(Y=k\mid X=x).
+$$
+
+Por eso necesitamos estimarlas.
+
+### Bayes error rate
+
+Es el error mínimo teórico que puede alcanzarse, debido a la incertidumbre inherente al problema.
+
+Por eso:
+
+> Ningún clasificador puede superar sistemáticamente al Bayes classifier.
+
+En la práctica, no conocemos el Bayes classifier porque no conocemos las verdaderas probabilidades condicionales.
+
+---
+
+# 2.13. Resumen conceptual del capítulo 2
+
+La cadena que debes poder explicar sin fórmulas es:
+
+**Tenemos datos → suponemos que existe una función $f$ → usamos el training set para estimarla → obtenemos $\hat f$ → predecimos nuevas observaciones → medimos el test error → buscamos un nivel de flexibilidad que balancee bias y variance.**
+
+---
+
+# Capítulo 3 — Linear Regression
+
+## 3.1. Por qué la regresión lineal es tan importante
+
+El libro presenta la regresión lineal como el punto de partida fundamental para problemas de regresión.
+
+No es solamente un método sencillo. También introduce conceptos que reaparecen en métodos más complejos:
+
+- estimación;
+- error;
+- inferencia;
+- intervalos;
+- predicción;
+- variables cualitativas;
+- interacciones;
+- transformaciones;
+- diagnóstico.
+
+---
+
+# 3.2. Simple Linear Regression
+
+El modelo:
+
+$$
+Y\approx\beta_0+\beta_1X.
+$$
+
+Una formulación más completa es:
+
+$$
+Y=\beta_0+\beta_1X+\varepsilon.
+$$
+
+Para los datos:
+
+$$
+y_i=\beta_0+\beta_1x_i+\varepsilon_i.
+$$
+
+La recta ajustada es:
+
+$$
+\hat y_i=\hat\beta_0+\hat\beta_1x_i.
+$$
+
+---
+
+# 3.3. Least Squares
+
+Los coeficientes se estiman minimizando la suma de cuadrados de los residuos:
+
+$$
+RSS
+=
+\sum_{i=1}^{n}
+(y_i-\hat y_i)^2.
+$$
+
+Se eligen $\hat\beta_0$ y $\hat\beta_1$ para que:
+
+$$
+RSS
+=
+\sum_{i=1}^{n}
+(y_i-\hat\beta_0-\hat\beta_1x_i)^2
+$$
+
+sea mínima.
+
+Las soluciones son:
+
+$$
+\hat\beta_1=
+\frac{
+\sum_{i=1}^{n}(x_i-\bar x)(y_i-\bar y)
+}{
+\sum_{i=1}^{n}(x_i-\bar x)^2
+}
+$$
+
+y
+
+$$
+\hat\beta_0=
+\bar y-\hat\beta_1\bar x.
+$$
+
+### Interpretación de $\hat\beta_1$
+
+Es el cambio estimado en la respuesta asociado a un aumento de una unidad en $X$.
+
+### Interpretación de $\hat\beta_0$
+
+Es el valor esperado/predicho de $Y$ cuando:
+
+$$
+X=0.
+$$
+
+Pero su interpretación puede no ser útil si $X=0$ está fuera del rango observado o no tiene sentido en el contexto.
+
+---
+
+# 3.4. Ejemplo Advertising
+
+Para el modelo de ventas sobre TV, la **Tabla 3.1, cap. 3, §3.1.2, p. 68** presenta:
+
+| Coeficiente | Estimate | Std. Error | t |
+|---|---:|---:|---:|
+| Intercept | 7.0325 | 0.4578 | 15.36 |
+| TV | 0.0475 | 0.0027 | 17.67 |
+
+El libro interpreta el coeficiente de TV teniendo en cuenta las unidades:
+
+- TV está medido en miles de dólares;
+- Sales está en miles de unidades.
+
+Por tanto, un aumento de \$1.000 en TV se asocia con aproximadamente 50 unidades adicionales vendidas.
+
+---
+
+# 3.5. Inferencia sobre los coeficientes
+
+Para evaluar si existe relación entre $X$ y $Y$, se plantea:
+
+$$
+H_0:\beta_1=0
+$$
+
+contra
+
+$$
+H_a:\beta_1\neq0.
+$$
+
+El estadístico:
+
+$$
+t=
+\frac{\hat\beta_1-SE(\hat\beta_1)}
+{SE(\hat\beta_1)}
+$$
+
+para la forma general del test se escribe como:
+
+$$
+t=
+\frac{\hat\beta_1-0}
+{SE(\hat\beta_1)}.
+$$
+
+Bajo $H_0$, tiene aproximadamente una distribución $t$ con:
+
+$$
+n-2
+$$
+
+grados de libertad.
+
+### p-value
+
+El p-value mide qué tan compatible es el resultado observado con $H_0$.
+
+Un p-value pequeño proporciona evidencia contra $H_0$.
+
+**Cuidado:** el p-value no es la probabilidad de que $H_0$ sea verdadera.
+
+---
+
+# 3.6. Error estándar y confianza
+
+El libro muestra que una regla aproximada para un intervalo de confianza del 95% es:
+
+$$
+\hat\beta_1
+\pm
+2SE(\hat\beta_1),
+$$
+
+aunque precisa que el valor correcto depende de la distribución $t$:
+
+$$
+\hat\beta_1
+\pm
+t_{0.975,n-2}
+SE(\hat\beta_1).
+$$
+
+Lo mismo se aplica a $\beta_0$.
+
+---
+
+# 3.7. Evaluación global del modelo
+
+El libro utiliza principalmente:
+
+1. **RSE**
+2. **$R^2$**
+3. **F-statistic**
+
+### Residual Standard Error
+
+$$
+RSE=
+\sqrt{
+\frac{RSS}{n-2}
+}.
+$$
+
+Representa aproximadamente el tamaño típico de los errores alrededor de la recta verdadera.
+
+**Referencia:** [Tabla 3.2, cap. 3, §3.1.3, p. 69].
+
+Para Advertising, el libro obtiene:
+
+- RSE = 3.26;
+- $R^2=0.612$;
+- F-statistic = 312.1.
+
+---
+
+# 3.8. $R^2$
+
+Primero:
+
+$$
+TSS=
+\sum_{i=1}^{n}(y_i-\bar y)^2.
+$$
+
+Luego:
+
+$$
+R^2
+=
+\frac{TSS-RSS}{TSS}
+=
+1-\frac{RSS}{TSS}.
+$$
+
+Interpretación:
+
+$$
+R^2
+=
+\text{proporción de variabilidad de }Y
+\text{ explicada por el modelo}.
+$$
+
+Por ejemplo:
+
+$$
+R^2=0.612
+$$
+
+significa que el modelo explica aproximadamente el 61.2% de la variabilidad observada de la respuesta.
+
+### Cuidado
+
+Un $R^2$ alto **no demuestra causalidad**.
+
+Tampoco garantiza buen desempeño sobre datos futuros.
+
+---
+
+# 3.9. Confidence interval vs. prediction interval
+
+Esta diferencia es importante.
+
+### Confidence interval
+
+Cuantifica incertidumbre sobre la **media esperada**:
+
+$$
+E[Y\mid X=x_0].
+$$
+
+### Prediction interval
+
+Cuantifica incertidumbre sobre una **observación individual futura**:
+
+$$
+Y_0.
+$$
+
+Por eso:
+
+$$
+\boxed{
+\text{Prediction interval es más ancho que confidence interval}
+}
+$$
+
+porque incluye:
+
+1. incertidumbre al estimar $f(x_0)$;
+2. variabilidad irreducible de una nueva observación.
+
+El libro da como ejemplo, para un nivel concreto de publicidad, un intervalo de confianza aproximadamente $[10\,985,11\,528]$ y un intervalo de predicción aproximadamente $[7\,930,14\,580]$.
+
+**Referencia:** §3.3, p. 83.
+
+---
+
+# 3.10. Multiple Linear Regression
+
+El modelo:
+
+$$
+Y=
+\beta_0+
+\beta_1X_1+
+\beta_2X_2+
+\cdots+
+\beta_pX_p+
+\varepsilon.
+$$
+
+La predicción:
+
+$$
+\hat Y=
+\hat\beta_0+
+\hat\beta_1X_1+\cdots+\hat\beta_pX_p.
+$$
+
+Los coeficientes se estiman nuevamente minimizando:
+
+$$
+RSS=
+\sum_{i=1}^{n}(y_i-\hat y_i)^2.
+$$
+
+---
+
+# 3.11. ¿Por qué usar múltiples predictores?
+
+Porque el efecto de un predictor puede cambiar cuando controlamos por otros.
+
+Ejemplo del libro:
+
+Si analizamos ventas y newspaper, puede aparecer una asociación aunque newspaper no sea el verdadero factor relevante.
+
+Radio puede estar asociado tanto con newspaper como con sales.
+
+Esto se relaciona con la idea de **confounding/surrogate relationship**.
+
+El ejemplo conceptual del libro:
+
+**shark attacks ↔ ice cream sales**
+
+puede mostrar una asociación positiva sin que comprar helado cause ataques de tiburón. La temperatura influye en ambas.
+
+---
+
+# 3.12. Test F global
+
+En regresión múltiple se puede preguntar:
+
+$$
+H_0:
+\beta_1=\beta_2=\cdots=\beta_p=0
+$$
+
+vs.
+
+$$
+H_a:
+\text{al menos un }\beta_j\neq0.
+$$
+
+El estadístico es:
+
+$$
+F=
+\frac{(TSS-RSS)/p}
+{RSS/(n-p-1)}.
+$$
+
+Un F grande indica evidencia de que al menos uno de los predictores está asociado con la respuesta.
+
+### Pero el F-test no dice cuál
+
+Para saber qué variables individuales parecen útiles, se observan los tests asociados a cada coeficiente.
+
+---
+
+# 3.13. Correlación y colinealidad
+
+Cuando los predictores están correlacionados entre sí:
+
+$$
+Corr(X_j,X_k)\neq0,
+$$
+
+puede resultar difícil separar sus efectos individuales.
+
+Esto se denomina **collinearity**.
+
+Consecuencias:
+
+- aumenta la incertidumbre de los coeficientes;
+- puede hacer que un predictor parezca poco significativo aunque esté relacionado con $Y$;
+- pequeñas modificaciones en los datos pueden producir grandes cambios en los coeficientes.
+
+La **Tabla 3.5, cap. 3, §3.2.2** muestra la matriz de correlaciones de TV, radio, newspaper y sales en Advertising.
+
+---
+
+# 3.14. Variables cualitativas
+
+Si un predictor tiene dos niveles, se puede utilizar una variable dummy.
+
+Por ejemplo:
+
+$$
+x_i=
+\begin{cases}
+1,& \text{si es estudiante},\\
+0,& \text{si no}.
+\end{cases}
+$$
+
+Modelo:
+
+$$
+Y=\beta_0+\beta_1X+\beta_2x+\varepsilon.
+$$
+
+Entonces:
+
+### Grupo $x=0$
+
+$$
+E[Y\mid X]=\beta_0+\beta_1X.
+$$
+
+### Grupo $x=1$
+
+$$
+E[Y\mid X]=(\beta_0+\beta_2)+\beta_1X.
+$$
+
+Los dos grupos tienen **misma pendiente y distinto intercepto**.
+
+---
+
+# 3.15. Más de dos categorías
+
+Si una variable tiene $K$ categorías, se utilizan:
+
+$$
+K-1
+$$
+
+variables dummy.
+
+Una categoría funciona como **baseline**.
+
+Ejemplo del libro: region con:
+
+- East;
+- South;
+- West.
+
+Se pueden usar:
+
+$$
+x_1=I(\text{South}),
+$$
+
+$$
+x_2=I(\text{West}),
+$$
+
+dejando East como baseline.
+
+Modelo:
+
+$$
+Y=\beta_0+\beta_1x_1+\beta_2x_2+\varepsilon.
+$$
+
+Interpretación:
+
+- $\beta_0$: promedio para East;
+- $\beta_1$: diferencia South − East;
+- $\beta_2$: diferencia West − East.
+
+Cambiar la categoría baseline cambia la interpretación de los coeficientes, **pero no las predicciones finales del modelo**.
+
+---
+
+# 3.16. Interacciones
+
+Una interacción permite que el efecto de un predictor dependa de otro.
+
+Modelo:
+
+$$
+Y=
+\beta_0+
+\beta_1X_1+
+\beta_2X_2+
+\beta_3X_1X_2+
+\varepsilon.
+$$
+
+Si $\beta_3\neq0$, el efecto de $X_1$ depende de $X_2$.
+
+### Ejemplo Credit
+
+Sin interacción:
+
+$$
+balance=
+\beta_0+\beta_1income+\beta_2student+\varepsilon.
+$$
+
+Esto produce dos rectas paralelas.
+
+Con interacción:
+
+$$
+balance=
+\beta_0+\beta_1income+
+\beta_2student+
+\beta_3income\times student+
+\varepsilon.
+$$
+
+Ahora pueden cambiar:
+
+- el intercepto;
+- la pendiente.
+
+**Referencia:** [Figura 3.7, cap. 3, §3.3.2, pp. 90–91].
+
+---
+
+## Principio jerárquico
+
+Si incluimos:
+
+$$
+X_1X_2,
+$$
+
+el libro recomienda mantener también:
+
+$$
+X_1,\quad X_2.
+$$
+
+Es el **hierarchical principle**.
+
+La razón es que excluir los efectos principales dificulta la interpretación de la interacción y puede alterar su significado.
+
+---
+
+# 3.17. Relaciones no lineales
+
+Podemos extender el modelo agregando transformaciones.
+
+Por ejemplo:
+
+$$
+Y=
+\beta_0+
+\beta_1X+
+\beta_2X^2+
+\varepsilon.
+$$
+
+O:
+
+$$
+Y=
+\beta_0+
+\beta_1X+
+\beta_2X^2+
+\beta_3X^3+
+\varepsilon.
+$$
+
+Esto permite representar curvas sin abandonar el marco de regresión lineal en los parámetros.
+
+### Idea clave
+
+Un modelo puede ser **no lineal en $X$** y seguir siendo un **modelo lineal** en los coeficientes.
+
+Por ejemplo:
+
+$$
+\beta_0+\beta_1X+\beta_2X^2
+$$
+
+sigue siendo lineal respecto de $\beta_0,\beta_1,\beta_2$.
+
+---
+
+# 3.18. Problemas potenciales del modelo
+
+El libro identifica seis problemas importantes:
+
+1. no linealidad;
+2. correlación de los errores;
+3. varianza no constante;
+4. outliers;
+5. high leverage points;
+6. collinearity.
+
+**Referencia general:** §3.3.3, pp. 93–102.
+
+---
+
+## 3.18.1. No linealidad
+
+Los residuos:
+
+$$
+e_i=y_i-\hat y_i
+$$
+
+pueden graficarse contra los valores ajustados.
+
+Si aparece un patrón sistemático, el modelo lineal puede estar mal especificado.
+
+**Referencia:** [Figura 3.9, cap. 3, §3.3.3, p. 94].
+
+En la figura, el ajuste lineal presenta una forma de U en los residuos; el ajuste cuadrático reduce claramente el patrón.
+
+---
+
+## 3.18.2. Varianza no constante
+
+Si la dispersión de los residuos cambia con el nivel de los valores ajustados, existe evidencia de **heteroscedasticidad**.
+
+Visualmente puede aparecer una forma de embudo.
+
+---
+
+## 3.18.3. Outliers
+
+Un outlier es una observación con un valor de respuesta inusual respecto del patrón general.
+
+Un outlier puede influir en la recta, pero **outlier y high leverage no son sinónimos**.
+
+---
+
+## 3.18.4. High leverage
+
+Una observación tiene alto leverage cuando su valor de los predictores está lejos del centro de los datos.
+
+En regresión lineal simple:
+
+$$
+h_i=
+\frac{1}{n}
++
+\frac{(x_i-\bar x)^2}
+{\sum_{i'}(x_{i'}-\bar x)^2}.
+$$
+
+Cuanto más lejos esté $x_i$ de $\bar x$, mayor será $h_i$.
+
+**Referencia:** [Figura 3.13, cap. 3, §3.3.3, pp. 99–100].
+
+### Diferencia clave
+
+- **Outlier:** raro en $Y$.
+- **High leverage:** raro en $X$.
+- Puede haber observaciones que sean una, la otra, ambas o ninguna.
+
+---
+
+# 3.19. Linear regression vs. KNN
+
+El libro compara ambos enfoques.
+
+### Regresión lineal
+
+- paramétrica;
+- poco flexible;
+- baja varianza;
+- puede tener alto sesgo si la relación real es muy no lineal.
+
+### KNN
+
+- no paramétrico;
+- flexible;
+- baja estructura impuesta;
+- puede tener alta varianza.
+
+La comparación vuelve a ser una aplicación del **bias-variance trade-off**.
+
+**Referencia:** §3.5, cap. 3, pp. 105–109.
+
+---
+
+# Capítulo 4 — Classification
+
+## 4.1. Qué es clasificación
+
+En clasificación, $Y$ es cualitativa.
+
+El objetivo puede ser:
+
+1. predecir directamente una clase;
+2. estimar la probabilidad de pertenecer a cada clase;
+3. usar esas probabilidades para clasificar.
+
+El capítulo estudia:
+
+- logistic regression;
+- LDA;
+- QDA;
+- naive Bayes;
+- KNN;
+- generalized linear models.
+
+---
+
+# 4.2. Ejemplo Default
+
+El **Default data set** contiene:
+
+- default;
+- balance;
+- income;
+- student.
+
+La **Figura 4.1, cap. 4, §4.1, pp. 130–131** muestra que los individuos que hacen default tienden a tener balances más altos.
+
+Pero la clase default es minoritaria: aproximadamente 3%.
+
+Esto es importante porque un clasificador puede tener un error global muy bajo simplemente prediciendo siempre la clase mayoritaria.
+
+---
+
+# 4.3. ¿Por qué no usar regresión lineal?
+
+Supongamos:
+
+$$
+Y=
+\begin{cases}
+0,& \text{No default}\\
+1,& \text{Default}.
+\end{cases}
+$$
+
+Una regresión lineal puede producir predicciones:
+
+$$
+\hat Y<0
+$$
+
+o
+
+$$
+\hat Y>1,
+$$
+
+que no pueden interpretarse como probabilidades.
+
+Además, la relación entre predictor y probabilidad de pertenecer a una clase no tiene por qué ser lineal.
+
+Por eso se necesita otro enfoque.
+
+---
+
+# 4.4. Logistic Regression
+
+Definimos:
+
+$$
+p(X)=P(Y=1\mid X).
+$$
+
+El modelo logístico:
+
+$$
+p(X)
+=
+\frac{e^{\beta_0+\beta_1X}}
+{1+e^{\beta_0+\beta_1X}}.
+$$
+
+Equivalentemente:
+
+$$
+p(X)
+=
+\frac{1}
+{1+e^{-(\beta_0+\beta_1X)}}.
+$$
+
+La función siempre produce:
+
+$$
+0<p(X)<1.
+$$
+
+Su forma es una curva en S.
+
+**Referencia:** [Figura 4.2, cap. 4, §4.3.1, p. 134].
+
+---
+
+# 4.5. Odds y log-odds
+
+Partiendo del modelo:
+
+$$
+\frac{p(X)}{1-p(X)}
+=
+e^{\beta_0+\beta_1X}.
+$$
+
+La cantidad:
+
+$$
+\frac{p(X)}{1-p(X)}
+$$
+
+es la **odds**.
+
+Tomando logaritmo:
+
+$$
+\log
+\left(
+\frac{p(X)}{1-p(X)}
+\right)
+=
+\beta_0+\beta_1X.
+$$
+
+La izquierda es el **logit** o log-odds.
+
+### Interpretación de $\beta_1$
+
+Un aumento de una unidad en $X$:
+
+- aumenta el log-odds en $\beta_1$;
+- multiplica las odds por:
+
+$$
+e^{\beta_1}.
+$$
+
+Pero **no significa que la probabilidad aumente en $\beta_1$**.
+
+El cambio en probabilidad depende del valor actual de $X$.
+
+---
+
+# 4.6. Estimación por maximum likelihood
+
+A diferencia de least squares, los coeficientes logísticos se estiman mediante **maximum likelihood**.
+
+Para observaciones binarias:
+
+$$
+L(\beta)
+=
+\prod_{i=1}^{n}
+p(x_i)^{y_i}
+[1-p(x_i)]^{1-y_i}.
+$$
+
+Se buscan los valores de los parámetros que maximizan la likelihood.
+
+Habitualmente se trabaja con el log-likelihood porque facilita el cálculo:
+
+$$
+\ell(\beta)=
+\sum_{i=1}^{n}
+\left[
+y_i\log p(x_i)
++
+(1-y_i)\log(1-p(x_i))
+\right].
+$$
+
+---
+
+# 4.7. Clasificación a partir de probabilidades
+
+Un umbral común es:
+
+$$
+\hat Y=
+\begin{cases}
+1,& \hat p(X)>0.5,\\
+0,& \hat p(X)\leq0.5.
+\end{cases}
+$$
+
+Pero **0.5 no es una ley natural**.
+
+El umbral puede cambiar según los costos de los errores.
+
+Ejemplo del libro:
+
+Si es mucho peor no detectar un verdadero defaulter que marcar como defaulter a un no-defaulter, puede ser razonable utilizar un umbral menor.
+
+---
+
+# 4.8. Confusion matrix
+
+Una matriz de confusión permite distinguir los tipos de error.
+
+| | Real: No | Real: Yes |
+|---|---:|---:|
+| Predicho: No | TN | FN |
+| Predicho: Yes | FP | TP |
+
+De aquí:
+
+### Error rate
+
+$$
+\frac{FP+FN}{n}.
+$$
+
+### Sensitivity
+
+$$
+\frac{TP}{TP+FN}.
+$$
+
+Es la proporción de verdaderos positivos correctamente detectados.
+
+### Specificity
+
+$$
+\frac{TN}{TN+FP}.
+$$
+
+Es la proporción de verdaderos negativos correctamente identificados.
+
+---
+
+# 4.9. El problema de la clase minoritaria
+
+El libro usa Default para mostrar que un error global bajo puede ser engañoso.
+
+En un resultado de LDA presentado en el capítulo:
+
+- muchos no-defaulters son clasificados correctamente;
+- pero una gran proporción de los verdaderos defaulters son perdidos.
+
+La sensibilidad resulta muy baja aunque la tasa global de error sea baja.
+
+**Referencia:** [Tabla 4.4, cap. 4, §4.4.2, p. 149] y discusión posterior.
+
+### Lección
+
+> No alcanza con mirar el error global cuando las clases tienen costos o tamaños muy diferentes.
+
+---
+
+# 4.10. Bayes Classifier
+
+Para $K$ clases:
+
+$$
+P(Y=k\mid X=x).
+$$
+
+El Bayes classifier asigna:
+
+$$
+\hat Y
+=
+\arg\max_k P(Y=k\mid X=x).
+$$
+
+Aplicando Bayes:
+
+$$
+P(Y=k\mid X=x)
+=
+\frac{
+\pi_k f_k(x)
+}{
+\sum_{l=1}^{K}\pi_l f_l(x)
+}.
+$$
+
+Donde:
+
+- $\pi_k=P(Y=k)$ es la probabilidad previa de la clase;
+- $f_k(x)$ es la densidad de $X$ dentro de la clase $k$.
+
+Los métodos generativos del capítulo intentan estimar estas cantidades bajo diferentes supuestos.
+
+---
+
+# 4.11. LDA — Linear Discriminant Analysis
+
+## Caso $p=1$
+
+LDA asume que:
+
+$$
+X\mid Y=k
+\sim
+N(\mu_k,\sigma^2).
+$$
+
+La diferencia respecto de QDA es fundamental:
+
+$$
+\boxed{\text{LDA usa una varianza común}}
+$$
+
+para las clases.
+
+Las estimaciones:
+
+$$
+\hat\mu_k
+=
+\frac{1}{n_k}
+\sum_{i:y_i=k}x_i
+$$
+
+y
+
+$$
+\hat\sigma^2
+=
+\frac{1}{n-K}
+\sum_{k=1}^{K}
+\sum_{i:y_i=k}
+(x_i-\hat\mu_k)^2.
+$$
+
+La probabilidad previa se estima como:
+
+$$
+\hat\pi_k=\frac{n_k}{n}.
+$$
+
+El discriminant function:
+
+$$
+\hat\delta_k(x)
+=
+x\frac{\hat\mu_k}{\hat\sigma^2}
+-
+\frac{\hat\mu_k^2}{2\hat\sigma^2}
++
+\log(\hat\pi_k).
+$$
+
+Se asigna $x$ a la clase con mayor $\hat\delta_k(x)$.
+
+**Referencia:** [Figura 4.4, cap. 4, §4.4.1, p. 144].
+
+---
+
+# 4.12. LDA con múltiples predictores
+
+Para $p>1$:
+
+$$
+X\mid Y=k
+\sim
+N(\mu_k,\Sigma),
+$$
+
+con una matriz de covarianzas común.
+
+La función discriminante:
+
+$$
+\delta_k(x)
+=
+x^T\Sigma^{-1}\mu_k
+-
+\frac12\mu_k^T\Sigma^{-1}\mu_k
++
+\log\pi_k.
+$$
+
+El término que depende de $x$ es lineal.
+
+Por eso LDA produce una:
+
+$$
+\boxed{\text{frontera de decisión lineal}}.
+$$
+
+---
+
+# 4.13. QDA — Quadratic Discriminant Analysis
+
+QDA relaja el supuesto de covarianza común:
+
+$$
+X\mid Y=k
+\sim
+N(\mu_k,\Sigma_k).
+$$
+
+Cada clase tiene su propia matriz de covarianza.
+
+La función discriminante contiene términos cuadráticos:
+
+$$
+\delta_k(x)
+=
+-\frac12\log|\Sigma_k|
+-\frac12
+(x-\mu_k)^T
+\Sigma_k^{-1}
+(x-\mu_k)
++
+\log\pi_k.
+$$
+
+Por eso:
+
+$$
+\boxed{\text{QDA puede producir fronteras cuadráticas}}
+$$
+
+mientras que LDA produce fronteras lineales.
+
+---
+
+# 4.14. LDA vs. QDA
+
+| Característica | LDA | QDA |
+|---|---|---|
+| Media por clase | Sí | Sí |
+| Covarianza | común | una por clase |
+| Flexibilidad | menor | mayor |
+| Varianza | menor | mayor |
+| Frontera | lineal | cuadrática/no lineal |
+| Requiere más datos | menos | más |
+
+El libro señala que estimar una matriz de covarianza requiere:
+
+$$
+\frac{p(p+1)}{2}
+$$
+
+parámetros.
+
+QDA necesita esa cantidad **por clase**.
+
+Por eso, con pocos datos y muchos predictores, QDA puede tener varianza muy alta.
+
+**Referencia:** [Figura 4.9, cap. 4, §4.4.3, p. 154].
+
+---
+
+# 4.15. Naive Bayes
+
+Naive Bayes también usa Bayes, pero simplifica fuertemente la estructura.
+
+Supone que, dentro de cada clase, los predictores son independientes:
+
+$$
+f_k(x)
+=
+f_{k1}(x_1)
+f_{k2}(x_2)
+\cdots
+f_{kp}(x_p).
+$$
+
+Entonces:
+
+$$
+P(Y=k\mid X=x)
+=
+\frac{
+\pi_k
+\prod_{j=1}^{p}f_{kj}(x_j)
+}{
+\sum_{l=1}^{K}
+\pi_l
+\prod_{j=1}^{p}f_{lj}(x_j)
+}.
+$$
+
+### ¿Por qué es útil?
+
+Porque estimar una densidad conjunta de alta dimensión puede ser extremadamente difícil.
+
+La independencia introduce **sesgo**, pero reduce la varianza.
+
+Es otra manifestación del:
+
+$$
+\boxed{\text{bias-variance trade-off}}.
+$$
+
+**Referencia:** [Figura 4.10, cap. 4, §4.4.4, p. 156].
+
+---
+
+# 4.16. Relación entre LDA, QDA y Naive Bayes
+
+### LDA
+
+- normalidad multivariada;
+- covarianza común.
+
+### QDA
+
+- normalidad multivariada;
+- covarianza específica por clase.
+
+### Naive Bayes
+
+- independencia de predictores dentro de cada clase;
+- puede usar diferentes modelos univariados para cada predictor.
+
+El libro muestra relaciones interesantes:
+
+- LDA puede verse como un caso particular de Naive Bayes bajo determinadas restricciones;
+- Naive Bayes puede ser más flexible en ciertas formas aditivas;
+- QDA permite términos de interacción entre predictores.
+
+No hay un método que domine universalmente a los demás.
+
+---
+
+# 4.17. KNN para clasificación
+
+Para un punto $x$:
+
+1. encontrar sus $K$ vecinos más cercanos;
+2. observar sus clases;
+3. asignar la clase con mayor frecuencia.
+
+KNN es:
+
+$$
+\boxed{\text{no paramétrico}}
+$$
+
+y no necesita asumir una forma concreta para la frontera de decisión.
+
+### Ventajas
+
+- muy flexible;
+- puede representar fronteras no lineales.
+
+### Desventajas
+
+- alta varianza;
+- requiere $n\gg p$;
+- se deteriora con muchos predictores;
+- no produce una tabla de coeficientes interpretable.
+
+---
+
+# 4.18. Comparación de métodos
+
+El libro compara empíricamente:
+
+- KNN;
+- LDA;
+- logistic regression;
+- naive Bayes;
+- QDA.
+
+**Referencias:** [Figuras 4.11 y 4.12, cap. 4, §4.5.2, pp. 162–163].
+
+La conclusión principal:
+
+> El mejor método depende de la forma real de la frontera de decisión y de la relación entre $n$ y $p$.
+
+### Si la frontera es lineal
+
+LDA y logistic regression suelen funcionar bien.
+
+### Si la frontera es no lineal
+
+QDA o KNN pueden ser mejores, dependiendo del tamaño muestral y de $p$.
+
+### Si $n$ es pequeño respecto de $p$
+
+Los métodos muy flexibles pueden sufrir por su alta varianza.
+
+---
+
+# 4.19. Generalized Linear Models
+
+El capítulo introduce GLM porque no todas las respuestas son:
+
+- cuantitativas continuas, ni
+- cualitativas.
+
+Ejemplo:
+
+**bikers** = cantidad de usuarios de bicicletas por hora.
+
+Es un conteo no negativo:
+
+$$
+Y\in\{0,1,2,\ldots\}.
+$$
+
+---
+
+# 4.20. Poisson Regression
+
+Para conteos se utiliza una respuesta Poisson.
+
+El modelo se expresa mediante:
+
+$$
+\log(E[Y\mid X])
+=
+\beta_0+\beta_1X_1+\cdots+\beta_pX_p.
+$$
+
+Por lo tanto:
+
+$$
+E[Y\mid X]
+=
+e^{\beta_0+\beta_1X_1+\cdots+\beta_pX_p}.
+$$
+
+El logaritmo funciona como **link function**.
+
+La idea general de GLM es:
+
+$$
+g(E[Y\mid X])=
+\beta_0+\beta_1X_1+\cdots+\beta_pX_p.
+$$
+
+Para Poisson:
+
+$$
+g(\mu)=\log(\mu).
+$$
+
+Para logística, el link es el logit.
+
+---
+
+# 4.21. Resumen comparativo del capítulo 4
+
+| Método | Idea | Frontera | Supuesto fuerte |
+|---|---|---|---|
+| Logistic | modelar $P(Y\mid X)$ | lineal | log-odds lineales |
+| LDA | modelar distribuciones por clase | lineal | normalidad + $\Sigma$ común |
+| QDA | modelar distribuciones por clase | cuadrática | normalidad + $\Sigma_k$ |
+| Naive Bayes | Bayes + independencia | puede ser flexible | independencia condicional |
+| KNN | vecinos cercanos | no especificada | distancia/localidad |
+| Poisson | modelar conteos | — | respuesta de conteo |
+
+---
+
+# Capítulo 5 — Resampling Methods
+
+## 5.1. Idea general
+
+Los métodos de **resampling** consisten en reutilizar los datos disponibles para obtener información adicional sobre un modelo o un estimador.
+
+El capítulo estudia dos métodos principales:
+
+1. **cross-validation**;
+2. **bootstrap**.
+
+Su motivación es práctica:
+
+> Muchas veces no disponemos de un conjunto de test independiente.
+
+Entonces necesitamos formas de estimar el error futuro utilizando el conjunto de datos disponible.
+
+---
+
+# 5.2. Model assessment vs. model selection
+
+Distinción importante:
+
+### Model assessment
+
+Evaluar qué tan bien funciona un método.
+
+### Model selection
+
+Elegir:
+
+- un método;
+- un nivel de flexibilidad;
+- un conjunto de predictores;
+- un valor de tuning parameter.
+
+Cross-validation puede utilizarse para ambas tareas.
+
+---
+
+# 5.3. Validation Set Approach
+
+Se divide el conjunto original en:
+
+- training set;
+- validation set.
+
+Se ajusta el modelo únicamente con training.
+
+Luego se calcula el error sobre validation.
+
+Por ejemplo:
+
+$$
+MSE_{val}
+=
+\frac{1}{n_{val}}
+\sum_{i\in val}
+(y_i-\hat f_{train}(x_i))^2.
+$$
+
+Para clasificación:
+
+$$
+Error_{val}
+=
+\frac{1}{n_{val}}
+\sum_{i\in val}
+I(y_i\neq\hat y_i).
+$$
+
+### Ventaja
+
+Simple y conceptualmente directo.
+
+### Desventajas
+
+- depende de una división aleatoria;
+- el resultado puede variar mucho entre divisiones;
+- el modelo se entrena con menos datos;
+- puede sobreestimar el test error.
+
+**Referencia:** §5.1.1, pp. 198–200.
+
+---
+
+# 5.4. Leave-One-Out Cross-Validation — LOOCV
+
+Con $n$ observaciones:
+
+1. se deja afuera la observación 1;
+2. se ajusta el modelo con las otras $n-1$;
+3. se predice la observación 1;
+4. se repite para cada observación.
+
+El error LOOCV:
+
+$$
+CV_{(n)}
+=
+\frac1n
+\sum_{i=1}^{n}
+MSE_i.
+$$
+
+Para regresión:
+
+$$
+CV_{(n)}
+=
+\frac1n
+\sum_{i=1}^{n}
+(y_i-\hat y_i^{(-i)})^2.
+$$
+
+Donde:
+
+$$
+\hat y_i^{(-i)}
+$$
+
+es la predicción para $i$ usando un modelo ajustado sin la observación $i$.
+
+### Ventajas
+
+- usa $n-1$ observaciones para cada entrenamiento;
+- casi no tiene sesgo por entrenar con un conjunto mucho menor;
+- no depende de una única división train/validation.
+
+### Desventajas
+
+- puede tener alta varianza;
+- requiere ajustar muchos modelos;
+- los conjuntos de entrenamiento son muy parecidos entre sí.
+
+---
+
+# 5.5. Fórmula eficiente para LOOCV en regresión lineal
+
+El libro muestra que, para mínimos cuadrados, LOOCV puede calcularse eficientemente:
+
+$$
+CV_{(n)}
+=
+\frac1n
+\sum_{i=1}^{n}
+\left(
+\frac{y_i-\hat y_i}
+{1-h_i}
+\right)^2.
+$$
+
+Donde $h_i$ es el leverage de la observación $i$.
+
+Esto evita tener que ajustar $n$ modelos completos.
+
+---
+
+# 5.6. k-Fold Cross-Validation
+
+Se divide el conjunto en $K$ folds.
+
+Para cada fold:
+
+- se entrena con los otros $K-1$;
+- se evalúa sobre el fold dejado afuera.
+
+Luego se promedian los errores.
+
+$$
+CV_{(K)}
+=
+\frac1K
+\sum_{k=1}^{K}
+MSE_k.
+$$
+
+Para clasificación:
+
+$$
+CV_{(K)}
+=
+\frac1K
+\sum_{k=1}^{K}
+Error_k.
+$$
+
+### Ejemplo
+
+Con $K=5$:
+
+- Fold 1: train en 4/5, test en 1/5.
+- Fold 2: train en 4/5, test en 1/5.
+- ...
+- Fold 5: train en 4/5, test en 1/5.
+
+---
+
+# 5.7. ¿Por qué 5 o 10 folds?
+
+El libro explica un compromiso entre **bias y variance**.
+
+### LOOCV
+
+- bajo sesgo;
+- mayor varianza.
+
+### k-fold con $k<n$
+
+- algo más de sesgo;
+- menor varianza;
+- menor costo computacional.
+
+En la práctica:
+
+$$
+\boxed{k=5\text{ o }10}
+$$
+
+suelen ser buenas elecciones.
+
+**Referencia:** [Figura 5.6, cap. 5, §5.1.4] y discusión de pp. 205–206.
+
+---
+
+# 5.8. ¿Por qué LOOCV puede tener más varianza?
+
+LOOCV promedia $n$ estimaciones, pero los modelos están entrenados con conjuntos extremadamente similares.
+
+Por tanto, los errores son muy correlacionados.
+
+En k-fold, los modelos se entrenan con conjuntos algo más diferentes.
+
+Por eso el promedio puede tener menor varianza.
+
+---
+
+# 5.9. Cross-validation en clasificación
+
+Para clasificación se cambia la métrica.
+
+En LOOCV:
+
+$$
+CV_{(n)}
+=
+\frac1n
+\sum_{i=1}^{n}
+I(y_i\neq\hat y_i).
+$$
+
+El procedimiento de resampling es el mismo; cambia la forma de medir el error.
+
+**Referencia:** [Figura 5.7 y Figura 5.8, cap. 5, §5.1.5, pp. 206–208].
+
+La Figura 5.8 es especialmente útil porque compara:
+
+- training error;
+- test error;
+- 10-fold CV error.
+
+La curva de CV suele seguir razonablemente bien la forma del verdadero test error.
+
+---
+
+# 5.10. Bootstrap
+
+El bootstrap tiene una finalidad diferente de cross-validation.
+
+Su objetivo principal es cuantificar la **incertidumbre de un estimador**.
+
+Idea:
+
+1. tenemos un conjunto de datos de tamaño $n$;
+2. generamos una nueva muestra de tamaño $n$;
+3. muestreamos **con reemplazo**;
+4. calculamos nuevamente el estimador;
+5. repetimos muchas veces.
+
+Esto produce:
+
+$$
+\hat\theta_1^*,
+\hat\theta_2^*,
+\ldots,
+\hat\theta_B^*.
+$$
+
+La distribución de estos valores aproxima la distribución muestral del estimador.
+
+---
+
+# 5.11. ¿Qué significa "con reemplazo"?
+
+Si el conjunto original es:
+
+$$
+Z=\{z_1,z_2,z_3\},
+$$
+
+un bootstrap sample puede ser:
+
+$$
+Z_1^*=\{z_3,z_3,z_1\}.
+$$
+
+Puede haber observaciones repetidas y otras que no aparezcan.
+
+**Referencia:** [Figura 5.11, cap. 5, §5.3.4, p. 212].
+
+---
+
+# 5.12. Bootstrap Standard Error
+
+Supongamos que obtenemos $B$ estimaciones:
+
+$$
+\hat\alpha_1^*,\ldots,\hat\alpha_B^*.
+$$
+
+El promedio bootstrap:
+
+$$
+\bar{\hat\alpha}^*
+=
+\frac1B
+\sum_{r=1}^{B}\hat\alpha_r^*.
+$$
+
+El error estándar bootstrap:
+
+$$
+SE_B(\hat\alpha)
+=
+\sqrt{
+\frac{1}{B-1}
+\sum_{r=1}^{B}
+\left(
+\hat\alpha_r^*
+-
+\bar{\hat\alpha}^*
+\right)^2
+}.
+$$
+
+Este es el estimador de la desviación estándar de $\hat\alpha$.
+
+**Referencia:** ecuación (5.8), cap. 5, §5.2, p. 211.
+
+---
+
+# 5.13. Ejemplo Portfolio
+
+El libro considera una cartera con dos activos:
+
+- $X$;
+- $Y$.
+
+Se invierte una proporción:
+
+$$
+\alpha
+$$
+
+en $X$ y:
+
+$$
+1-\alpha
+$$
+
+en $Y$.
+
+El retorno es:
+
+$$
+\alpha X+(1-\alpha)Y.
+$$
+
+Se busca minimizar:
+
+$$
+Var\left(\alpha X+(1-\alpha)Y\right).
+$$
+
+El valor óptimo es:
+
+$$
+\alpha
+=
+\frac{
+\sigma_Y^2-\sigma_{XY}
+}{
+\sigma_X^2+\sigma_Y^2-2\sigma_{XY}
+}.
+$$
+
+Como las cantidades poblacionales son desconocidas, se reemplazan por estimaciones:
+
+$$
+\hat\alpha
+=
+\frac{
+\hat\sigma_Y^2-\hat\sigma_{XY}
+}{
+\hat\sigma_X^2+\hat\sigma_Y^2-2\hat\sigma_{XY}
+}.
+$$
+
+**Referencia:** ecuaciones (5.6) y (5.7), cap. 5, §5.2, pp. 209–210.
+
+---
+
+# 5.14. Bootstrap vs. simulación de la población
+
+Si conociéramos la distribución verdadera, podríamos:
+
+1. generar muchos datasets nuevos;
+2. calcular el estimador en cada uno;
+3. observar su distribución.
+
+Pero normalmente **no conocemos la distribución verdadera**.
+
+El bootstrap utiliza el dataset observado como aproximación a la población.
+
+Conceptualmente:
+
+$$
+\text{población verdadera}
+\approx
+\text{distribución empírica de los datos}.
+$$
+
+Por eso podemos generar datasets bootstrap.
+
+---
+
+# 5.15. Figura 5.10
+
+La **Figura 5.10, cap. 5, §5.2, p. 211** compara:
+
+1. distribución de $\hat\alpha$ obtenida simulando directamente de la población;
+2. distribución de $\hat\alpha^*$ obtenida por bootstrap;
+3. boxplots de ambas.
+
+La idea visual es fundamental:
+
+> La distribución bootstrap puede parecerse bastante a la verdadera distribución muestral, aun cuando solo disponemos de un dataset.
+
+---
+
+# 5.16. Tabla conceptual: Cross-validation vs. Bootstrap
+
+| Característica | Cross-validation | Bootstrap |
+|---|---|---|
+| Objetivo principal | estimar test error / seleccionar modelo | estimar incertidumbre |
+| Re-muestreo | folds / particiones | muestras con reemplazo |
+| Tamaño de cada muestra | depende del método | $n$ |
+| Observaciones repetidas | no dentro de un fold típico | sí |
+| Uso típico | elegir $K$, grado, modelo, tuning | SE, variabilidad, intervalos |
+| Pregunta | "¿qué método predice mejor?" | "¿cuánto varía mi estimador?" |
+
+### Esta diferencia es muy importante
+
+No conviene responder que **bootstrap y cross-validation son lo mismo**.
+
+Ambos reutilizan los datos, pero tienen objetivos distintos.
+
+---
+
+# 5.17. Qué pasa con el bootstrap en regresión
+
+El bootstrap puede utilizarse para estimar la variabilidad de:
+
+- $\hat\beta_0$;
+- $\hat\beta_1$;
+- predicciones;
+- otros estadísticos.
+
+En el ejemplo Auto, el libro compara los errores estándar bootstrap de los coeficientes con los errores estándar obtenidos por las fórmulas tradicionales de regresión.
+
+La ventaja del bootstrap aparece especialmente cuando las fórmulas analíticas son difíciles o no están disponibles.
+
+---
+
+# 5.18. Concepto de reproducibilidad en el lab
+
+El libro recomienda usar:
+
+```r
+set.seed(...)
+```
+
+antes de procedimientos aleatorios como la división train/validation.
+
+La razón es reproducibilidad:
+
+> con la misma semilla se obtiene la misma división aleatoria y se pueden reproducir los resultados.
+
+Esto aparece en el laboratorio del capítulo 5.
+
+---
+
+# 5.19. La lógica completa del capítulo 5
+
+### Validation set
+
+$$
+\text{datos}
+\rightarrow
+\text{train/validation}
+\rightarrow
+\text{ajustar}
+\rightarrow
+\text{evaluar}
+$$
+
+### LOOCV
+
+$$
+\text{dejar una observación afuera}
+\rightarrow
+\text{ajustar}
+\rightarrow
+\text{predecirla}
+\rightarrow
+\text{repetir }n\text{ veces}.
+$$
+
+### k-fold CV
+
+$$
+\text{dividir en }K\text{ grupos}
+\rightarrow
+\text{entrenar/evaluar }K\text{ veces}
+\rightarrow
+\text{promediar}.
+$$
+
+### Bootstrap
+
+$$
+\text{muestra original}
+\rightarrow
+\text{remuestrear con reemplazo}
+\rightarrow
+\text{recalcular estadístico}
+\rightarrow
+\text{repetir }B\text{ veces}
+\rightarrow
+\text{estimar variabilidad}.
+$$
+
+---
+
+# Integración de los capítulos 1–5
+
+## 1. La idea central que une todo
+
+El libro puede entenderse como una progresión:
+
+$$
+Y=f(X)+\varepsilon
+$$
+
+↓
+
+**¿Cómo estimamos $f$?**
+
+↓
+
+- regresión lineal;
+- logistic regression;
+- LDA;
+- QDA;
+- Naive Bayes;
+- KNN.
+
+↓
+
+**¿Qué tan flexible debe ser el método?**
+
+↓
+
+bias-variance trade-off
+
+↓
+
+**¿Cómo sabemos si funciona sobre datos nuevos?**
+
+↓
+
+cross-validation
+
+↓
+
+**¿Cuánta incertidumbre tiene un estimador?**
+
+↓
+
+bootstrap.
+
+---
+
+# Tabla maestra para memorizar
+
+| Concepto | Qué significa | Fórmula / idea |
+|---|---|---|
+| Modelo general | relación entre respuesta y predictores | $Y=f(X)+\varepsilon$ |
+| Training error | error sobre datos usados para entrenar | suele ser optimista |
+| Test error | error sobre datos nuevos | objetivo predictivo |
+| MSE | error cuadrático medio | $\frac1n\sum(y_i-\hat y_i)^2$ |
+| Bias | error sistemático | $Bias(\hat f)$ |
+| Variance | sensibilidad al training set | $Var(\hat f)$ |
+| Irreducible error | ruido del proceso | $Var(\varepsilon)$ |
+| Overfitting | exceso de ajuste al training | test error aumenta |
+| KNN | vecinos cercanos | depende de $K$ |
+| Least squares | minimiza RSS | $\sum(y_i-\hat y_i)^2$ |
+| $R^2$ | proporción explicada | $1-RSS/TSS$ |
+| Logistic | probabilidad de clase | $p=\frac{e^\eta}{1+e^\eta}$ |
+| LDA | normal + covarianza común | frontera lineal |
+| QDA | normal + covarianza por clase | frontera cuadrática |
+| Naive Bayes | independencia condicional | $\prod_j f_{kj}(x_j)$ |
+| CV | estima error de test | promedio de errores |
+| LOOCV | un dato afuera | $n$ ajustes |
+| k-fold | $K$ grupos | $K$ ajustes |
+| Bootstrap | remuestreo con reemplazo | estima incertidumbre |
+
+---
+
+# Diferencias que probablemente conviene saber explicar
+
+## Training error vs. test error
+
+**Training error:** se calcula sobre los datos utilizados para ajustar el modelo.
+
+**Test error:** se calcula sobre observaciones no utilizadas para entrenarlo.
+
+El training error tiende a ser menor.
+
+---
+
+## Bias vs. variance
+
+**Bias:** el modelo es demasiado rígido y no representa bien la verdadera relación.
+
+**Variance:** el modelo cambia demasiado cuando cambia el training set.
+
+---
+
+## Paramétrico vs. no paramétrico
+
+**Paramétrico:** restringe la forma de $f$.
+
+**No paramétrico:** deja más libertad para que los datos determinen la forma.
+
+---
+
+## Regresión vs. clasificación
+
+**Regresión:** $Y$ cuantitativa.
+
+**Clasificación:** $Y$ cualitativa.
+
+---
+
+## LDA vs. QDA
+
+**LDA:** misma covarianza para todas las clases.
+
+**QDA:** una covarianza diferente por clase.
+
+---
+
+## Logistic vs. LDA
+
+Ambos pueden producir fronteras lineales, pero llegan allí de maneras distintas:
+
+- logistic regression modela directamente las probabilidades;
+- LDA modela la distribución de los predictores dentro de cada clase.
+
+---
+
+## QDA vs. KNN
+
+Ambos pueden producir fronteras no lineales.
+
+Pero:
+
+- QDA es paramétrico y supone normalidad;
+- KNN es no paramétrico y necesita muchos datos cuando $p$ es grande.
+
+---
+
+## Cross-validation vs. bootstrap
+
+**Cross-validation:** principalmente para evaluar/seleccionar modelos.
+
+**Bootstrap:** principalmente para cuantificar incertidumbre.
+
+---
+
+# Lista de fórmulas imprescindibles
+
+## Capítulo 2
+
+### Modelo general
+
+$$
+Y=f(X)+\varepsilon.
+$$
+
+### MSE
+
+$$
+MSE=
+\frac1n\sum_{i=1}^{n}(y_i-\hat f(x_i))^2.
+$$
+
+### Bias-variance
+
+$$
+E[(Y_0-\hat f(X_0))^2]
+=
+Var(\hat f(X_0))
++
+Bias(\hat f(X_0))^2
++
+Var(\varepsilon).
+$$
+
+### Error de clasificación
+
+$$
+\frac1n
+\sum_{i=1}^{n}I(y_i\neq\hat y_i).
+$$
+
+### Bayes classifier
+
+$$
+\hat Y=\arg\max_k P(Y=k\mid X=x).
+$$
+
+### Distancia KNN
+
+$$
+d(x_i,x_0)=
+\sqrt{\sum_{j=1}^{p}(x_{ij}-x_{0j})^2}.
+$$
+
+---
+
+## Capítulo 3
+
+### Regresión simple
+
+$$
+Y=\beta_0+\beta_1X+\varepsilon.
+$$
+
+### Pendiente
+
+$$
+\hat\beta_1=
+\frac{
+\sum_i(x_i-\bar x)(y_i-\bar y)
+}{
+\sum_i(x_i-\bar x)^2
+}.
+$$
+
+### Intercepto
+
+$$
+\hat\beta_0=\bar y-\hat\beta_1\bar x.
+$$
+
+### RSS
+
+$$
+RSS=\sum_i(y_i-\hat y_i)^2.
+$$
+
+### RSE
+
+$$
+RSE=\sqrt{\frac{RSS}{n-2}}.
+$$
+
+### TSS
+
+$$
+TSS=\sum_i(y_i-\bar y)^2.
+$$
+
+### $R^2$
+
+$$
+R^2=1-\frac{RSS}{TSS}.
+$$
+
+### t-statistic
+
+$$
+t=\frac{\hat\beta_j}{SE(\hat\beta_j)}
+$$
+
+para el test $H_0:\beta_j=0$.
+
+### F-statistic
+
+$$
+F=
+\frac{(TSS-RSS)/p}
+{RSS/(n-p-1)}.
+$$
+
+### Interacción
+
+$$
+Y=
+\beta_0+\beta_1X_1+\beta_2X_2+\beta_3X_1X_2+\varepsilon.
+$$
+
+### Polinomio cuadrático
+
+$$
+Y=
+\beta_0+\beta_1X+\beta_2X^2+\varepsilon.
+$$
+
+### Leverage
+
+$$
+h_i=
+\frac1n+
+\frac{(x_i-\bar x)^2}
+{\sum_{i'}(x_{i'}-\bar x)^2}.
+$$
+
+---
+
+## Capítulo 4
+
+### Logistic
+
+$$
+p(X)=
+\frac{e^{\beta_0+\beta_1X}}
+{1+e^{\beta_0+\beta_1X}}.
+$$
+
+### Odds
+
+$$
+\frac{p(X)}{1-p(X)}
+=
+e^{\beta_0+\beta_1X}.
+$$
+
+### Logit
+
+$$
+\log\frac{p(X)}{1-p(X)}
+=
+\beta_0+\beta_1X.
+$$
+
+### Bayes
+
+$$
+P(Y=k\mid X=x)
+=
+\frac{\pi_kf_k(x)}
+{\sum_l\pi_lf_l(x)}.
+$$
+
+### LDA
+
+$$
+X\mid Y=k\sim N(\mu_k,\Sigma).
+$$
+
+### QDA
+
+$$
+X\mid Y=k\sim N(\mu_k,\Sigma_k).
+$$
+
+### Naive Bayes
+
+$$
+f_k(x)=
+\prod_{j=1}^{p}f_{kj}(x_j).
+$$
+
+### Poisson regression
+
+$$
+\log(E[Y\mid X])
+=
+\beta_0+\sum_j\beta_jX_j.
+$$
+
+---
+
+## Capítulo 5
+
+### Validation error
+
+$$
+MSE_{val}
+=
+\frac1{n_{val}}
+\sum_{i\in val}
+(y_i-\hat y_i)^2.
+$$
+
+### LOOCV
+
+$$
+CV_{(n)}
+=
+\frac1n
+\sum_i
+(y_i-\hat y_i^{(-i)})^2.
+$$
+
+### LOOCV eficiente para least squares
+
+$$
+CV_{(n)}
+=
+\frac1n
+\sum_i
+\left(
+\frac{y_i-\hat y_i}{1-h_i}
+\right)^2.
+$$
+
+### k-fold CV
+
+$$
+CV_{(K)}
+=
+\frac1K
+\sum_{k=1}^{K}MSE_k.
+$$
+
+### Bootstrap SE
+
+$$
+SE_B(\hat\theta)
+=
+\sqrt{
+\frac1{B-1}
+\sum_{b=1}^{B}
+(\hat\theta_b^*-\bar{\hat\theta}^*)^2
+}.
+$$
+
+---
+
+# Figuras del libro que conviene mirar sí o sí
+
+| Figura | Tema | Por qué mirar |
+|---|---|---|
+| Fig. 1.1 | Wage | relación entre variables y variabilidad |
+| Fig. 2.4 | modelo lineal | interpretación geométrica |
+| Fig. 2.6 | overfitting | modelo demasiado flexible |
+| Fig. 2.7 | flexibilidad vs interpretabilidad | panorama de métodos |
+| Fig. 2.8 | clustering | supervisado vs no supervisado |
+| Fig. 2.12 | bias-variance | figura central del capítulo 2 |
+| Fig. 2.17 | KNN | efecto de $K$ |
+| Fig. 3.7 | interacción | pendientes diferentes |
+| Fig. 3.9 | residuos | detectar no linealidad |
+| Fig. 3.13 | leverage | impacto de puntos extremos |
+| Fig. 4.1 | Default | clasificación |
+| Fig. 4.2 | logistic | curva logística |
+| Fig. 4.4 | LDA | frontera de decisión |
+| Fig. 4.9 | LDA vs QDA | frontera lineal vs cuadrática |
+| Fig. 4.10 | Naive Bayes | densidades por clase |
+| Figs. 4.11–4.12 | comparación | desempeño según escenario |
+| Fig. 5.6 | CV | estimación del test error |
+| Fig. 5.8 | CV vs test | selección de flexibilidad |
+| Fig. 5.10 | bootstrap | distribución verdadera vs bootstrap |
+| Fig. 5.11 | bootstrap | mecanismo de remuestreo |
+
+---
+
+# Tablas del libro que conviene mirar
+
+| Tabla | Tema |
+|---|---|
+| Tabla 1.1 | datasets |
+| Tabla 3.1 | coeficientes de regresión simple |
+| Tabla 3.2 | RSE, $R^2$, F |
+| Tabla 3.5 | correlaciones en Advertising |
+| Tabla 3.6 | regresión múltiple |
+| Tabla 4.4 | confusion matrix de LDA |
+| Tabla 4.5 | efecto de cambiar el threshold |
+| Tabla 4.8 | Naive Bayes con threshold 0.5 |
+| Tabla 4.9 | Naive Bayes con threshold 0.2 |
+
+---
+
+# Checklist para el control de lectura
+
+Deberías poder contestar sin mirar el material:
+
+## Capítulo 1
+
+- [ ] ¿Qué es statistical learning?
+- [ ] ¿Qué diferencia hay entre supervised y unsupervised?
+- [ ] ¿Qué representan $n$, $p$, $x_i$, $x_{ij}$ y $y_i$?
+- [ ] ¿Qué ejemplos utiliza el libro para motivar el tema?
+- [ ] ¿Qué diferencia hay entre predicción e inferencia?
+
+## Capítulo 2
+
+- [ ] ¿Qué representa $f$ en $Y=f(X)+\varepsilon$?
+- [ ] ¿Qué es un training set?
+- [ ] ¿Qué diferencia hay entre métodos paramétricos y no paramétricos?
+- [ ] ¿Qué es overfitting?
+- [ ] ¿Qué diferencia hay entre training error y test error?
+- [ ] ¿Qué es bias?
+- [ ] ¿Qué es variance?
+- [ ] ¿Qué es el irreducible error?
+- [ ] ¿Qué dice la descomposición bias-variance?
+- [ ] ¿Qué es el Bayes classifier?
+- [ ] ¿Qué es KNN?
+- [ ] ¿Cómo afecta $K$ a la flexibilidad?
+
+## Capítulo 3
+
+- [ ] ¿Qué minimiza least squares?
+- [ ] ¿Cómo se interpretan $\beta_0$ y $\beta_1$?
+- [ ] ¿Qué son RSS, RSE, TSS y $R^2$?
+- [ ] ¿Qué pregunta responde el t-test de un coeficiente?
+- [ ] ¿Qué pregunta responde el F-test global?
+- [ ] ¿Qué es collinearity?
+- [ ] ¿Qué es una variable dummy?
+- [ ] ¿Qué es una interacción?
+- [ ] ¿Qué dice el hierarchical principle?
+- [ ] ¿Qué es un outlier?
+- [ ] ¿Qué es leverage?
+- [ ] ¿Cómo se detecta no linealidad mediante residuos?
+- [ ] ¿Por qué un prediction interval es más ancho que un confidence interval?
+
+## Capítulo 4
+
+- [ ] ¿Por qué no usar directamente regresión lineal para clasificación?
+- [ ] ¿Qué es la función logística?
+- [ ] ¿Qué son odds y log-odds?
+- [ ] ¿Cómo se estiman los parámetros logísticos?
+- [ ] ¿Qué es un threshold?
+- [ ] ¿Qué es una confusion matrix?
+- [ ] ¿Qué son sensitivity y specificity?
+- [ ] ¿Qué es el Bayes classifier?
+- [ ] ¿Qué supone LDA?
+- [ ] ¿Qué supone QDA?
+- [ ] ¿Por qué QDA tiene mayor varianza?
+- [ ] ¿Qué supone Naive Bayes?
+- [ ] ¿Por qué Naive Bayes puede funcionar bien aunque su supuesto sea falso?
+- [ ] ¿Qué caracteriza a KNN?
+- [ ] ¿Cuándo puede ser preferible LDA a QDA?
+- [ ] ¿Cuándo puede ser preferible QDA a KNN?
+
+## Capítulo 5
+
+- [ ] ¿Qué es resampling?
+- [ ] ¿Para qué sirve cross-validation?
+- [ ] ¿Para qué sirve bootstrap?
+- [ ] ¿Qué es validation set approach?
+- [ ] ¿Qué es LOOCV?
+- [ ] ¿Qué es k-fold CV?
+- [ ] ¿Por qué $k=5$ o $k=10$ son valores habituales?
+- [ ] ¿Por qué LOOCV tiene baja varianza? ¿Y por qué no?
+- [ ] ¿Por qué LOOCV tiene mayor varianza que k-fold?
+- [ ] ¿Cómo funciona el bootstrap?
+- [ ] ¿Qué significa muestrear con reemplazo?
+- [ ] ¿Cómo se calcula el bootstrap standard error?
+
+---
+
+# Conexiones que pueden aparecer en preguntas conceptuales
+
+## 1. Flexibilidad → bias/variance → test error
+
+$$
+\text{flexibilidad}\uparrow
+\Rightarrow
+bias\downarrow,\quad variance\uparrow.
+$$
+
+El punto óptimo no necesariamente está en la máxima flexibilidad.
+
+---
+
+## 2. KNN conecta capítulos 2, 3 y 4
+
+En capítulo 2 aparece como método introductorio.
+
+En capítulo 3 se compara con regresión lineal.
+
+En capítulo 4 se utiliza para clasificación.
+
+La idea subyacente es siempre la misma: **usar observaciones cercanas para hacer predicciones**.
+
+---
+
+## 3. Bayes conecta capítulo 2 con capítulo 4
+
+En capítulo 2 aparece el Bayes classifier como clasificador ideal:
+
+$$
+\arg\max_k P(Y=k\mid X=x).
+$$
+
+En capítulo 4 se desarrollan métodos que intentan aproximar esas probabilidades:
+
+- LDA;
+- QDA;
+- Naive Bayes.
+
+---
+
+## 4. Bias-variance conecta prácticamente todo
+
+Aparece al comparar:
+
+- modelos rígidos vs. flexibles;
+- regresión vs. KNN;
+- LDA vs. QDA;
+- KNN con distintos $K$;
+- LOOCV vs. k-fold.
+
+Es uno de los conceptos transversales más importantes de los capítulos 1–5.
+
+---
+
+# Errores conceptuales típicos que conviene evitar
+
+### 1. "El modelo con menor training error es el mejor."
+
+No necesariamente. Puede estar sobreajustado.
+
+### 2. "Más flexibilidad siempre mejora las predicciones."
+
+No. Puede aumentar la varianza y empeorar el test error.
+
+### 3. "$R^2$ alto significa que el modelo es bueno."
+
+No necesariamente. Es una medida de ajuste dentro del conjunto analizado, no una garantía de buen desempeño futuro.
+
+### 4. "Un p-value pequeño es la probabilidad de que $H_0$ sea falsa."
+
+No.
+
+### 5. "LDA y logistic regression son el mismo método."
+
+No. Pueden producir fronteras lineales, pero se construyen bajo enfoques diferentes.
+
+### 6. "QDA siempre es mejor que LDA porque es más flexible."
+
+No. Más flexibilidad puede producir mayor varianza.
+
+### 7. "Bootstrap y cross-validation hacen lo mismo."
+
+No. Tienen objetivos principales diferentes.
+
+### 8. "Un outlier es automáticamente un punto de alto leverage."
+
+No. Un outlier se refiere principalmente a la respuesta; leverage se refiere a la posición de los predictores.
+
+### 9. "Un prediction interval y un confidence interval son intercambiables."
+
+No. El prediction interval debe ser más ancho porque incorpora también la variabilidad de una nueva observación.
+
+### 10. "El threshold 0.5 es obligatorio en clasificación."
+
+No. Es un umbral común, pero puede modificarse según el problema y el costo relativo de los errores.
+
+---
+
+# Una forma de estudiar los cinco capítulos
+
+Si el tiempo es limitado, conviene estudiar en este orden:
+
+1. **Capítulo 2:** entender $Y=f(X)+\varepsilon$, training/test error y bias-variance.
+2. **Capítulo 3:** dominar regresión lineal, RSS, RSE, $R^2$, t, F y diagnóstico.
+3. **Capítulo 4:** entender la lógica de clasificación y comparar Logistic/LDA/QDA/Naive Bayes/KNN.
+4. **Capítulo 5:** dominar la diferencia entre validation, LOOCV, k-fold y bootstrap.
+5. **Capítulo 1:** usarlo para integrar la motivación y la terminología.
+
+La prioridad conceptual sería:
+
+$$
+\boxed{
+\text{f}
+\rightarrow
+\text{flexibilidad}
+\rightarrow
+\text{bias/variance}
+\rightarrow
+\text{test error}
+\rightarrow
+\text{selección}
+}
+$$
+
+y después:
+
+$$
+\boxed{
+\text{regresión}
+\leftrightarrow
+\text{clasificación}
+\leftrightarrow
+\text{resampling}
+}
+$$
+
+---
+
+# Referencia del material
+
+Fuente principal utilizada para este resumen:
+
+**James, G., Witten, D., Hastie, T., Tibshirani, R. — _An Introduction to Statistical Learning with Applications in R_, 2nd edition, corrected June 2023.**
+
+El PDF proporcionado contiene los capítulos 1–5 en las siguientes páginas impresas:
+
+- Cap. 1: pp. 1–14
+- Cap. 2: pp. 15–58
+- Cap. 3: pp. 59–128
+- Cap. 4: pp. 129–196
+- Cap. 5: pp. 197–224
+
