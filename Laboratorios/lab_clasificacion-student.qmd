@@ -1,0 +1,823 @@
+---
+title: "Laboratorio: Clasificación con tidymodels"
+subtitle: "Aprendizaje Estadístico Supervisado 2026 | IESTA - Udelar"
+author: "Tu nombre"
+date: '2026-09-14'
+quarto-required: ">=1.3.0"
+lang: es
+format:
+    html:
+        code-fold: true
+        code-summary: "Ver el código"
+        toc: true
+        toc-depth: 3
+        page-layout: full
+        embed-resources: true
+        self-contained-math: true
+execute:
+  warning: false
+  message: false
+params:
+  hide_answers: true
+
+---
+
+
+## Requisitos mínimos
+
+-   RStudio \>= 2023.12.1
+
+-   R \>= 4.4.0
+
+-   Quarto \>= 1.3.0
+
+#### Configuración del ambiente
+
+##### Instalación
+
+```{r}
+#| eval: false
+pkg <- c(
+    "tidyverse", # Manipulación de datos y gráficos (incluye ggplot2 y dplyr).
+    "tidymodels", # Colección de paquetes para modelar: parsnip, rsample, yardstick, tune...
+    "ISLR2", # Datos del libro An Introduction to Statistical Learning (Default, Auto, Boston).
+    "discrim", # Extensión de parsnip con los modelos de análisis discriminante (LDA, QDA...).
+    "kknn", # Motor para el modelo de vecinos más cercanos.
+    "patchwork", # Combinar varios gráficos de ggplot2 en una misma figura.
+    "GGally" # Matrices de dispersión (ggpairs).
+)
+
+# Esto es necesario solamente una vez
+
+install.packages(pkg)
+```
+
+##### Carga de paquetes en la sesión
+
+```{r}
+library(tidyverse)
+library(tidymodels)
+library(ISLR2)
+library(discrim)
+library(patchwork)
+library(GGally)
+```
+
+## Sección 0 — Repaso: regresión logística y LDA con R base
+
+
+::: {.callout-note}
+## ¿Qué es esta sección?
+
+En las clases teóricas ya vieron **los resultados** de estos análisis con los datos de `Default` (impago de la tarjeta de crédito); lo que no vieron es **el código**. Esta sección los reproduce paso a paso con `stats::glm()` y `MASS::lda()` — desplegá "Ver el código" en cada bloque. Si esto te resulta fluido, saltá directo a la [Parte principal](#parte-principal): el foco del laboratorio es `tidymodels`.
+
+📖 Referencia: [ISLR cap. 4 — Classification](https://www.statlearning.com/) es el capítulo que acompaña esta sección, y [TMwR cap. 3 — A review of R modeling fundamentals](https://www.tmwr.org/base-r) repasa las fórmulas de R y `glm()`.
+:::
+
+Trabajamos con los datos de **Default** (paquete `ISLR2`): 10.000 clientes de una tarjeta de crédito, para los que se registró:
+
+-   **Respuesta:** `default`, si el cliente cayó en impago (`Yes` / `No`).
+-   **Predictores:** `balance` (saldo promedio de la tarjeta), `income` (ingreso) y `student` (si es estudiante).
+
+**Objetivo**: construir un clasificador que permita **predecir** qué clientes van a caer en impago y **entender** qué variables se asocian con el riesgo.
+
+```{r}
+#| code-fold: false
+data(Default, package = "ISLR2")
+
+glimpse(Default)
+```
+
+### 0.1 Explorar los datos
+
+Reproducimos la figura de las diapos: dispersión de `balance` contra `income` coloreada por `default`, y los boxplots de cada predictor según la clase:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+g1 <- ggplot(Default, aes(x = balance, y = income, color = default)) +
+    geom_point(alpha = 0.3, size = 1) +
+    theme(aspect.ratio = 1, legend.position = "bottom")
+
+g2 <- ggplot(Default, aes(x = default, y = balance, fill = default)) +
+    geom_boxplot() +
+    theme(aspect.ratio = 1, legend.position = "none")
+
+g3 <- ggplot(Default, aes(x = default, y = income, fill = default)) +
+    geom_boxplot() +
+    theme(aspect.ratio = 1, legend.position = "none")
+
+g1 + g2 + g3
+```
+
+La variable `balance` separa muy bien a los que caen en impago; `income` prácticamente no aporta. Además notemos que las clases están muy **desbalanceadas**:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+Default |>
+    count(default) |>
+    mutate(prop = n / sum(n))
+```
+
+Sólo el 3.33% de los clientes cae en impago — esto va a ser importante cuando evaluemos clasificadores (Sección 0.6).
+
+### 0.2 ¿Por qué no usar regresión lineal?
+
+Si codificamos $Y = 1$ para impago y $Y = 0$ para pago, nada nos impide ajustar una regresión lineal de $Y$ en `balance` y clasificar como impago si $\hat Y > 0.5$. El problema: la recta produce probabilidades estimadas **menores que 0 y mayores que 1**. La regresión logística modela
+
+$$p(X)= P(Y=1 \mid X=x)= \frac{e^{\beta_0 + \beta_1 X}}{1+e^{\beta_0 + \beta_1 X}}$$
+
+que siempre cae entre 0 y 1. Comparamos ambos ajustes:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+def <- Default |>
+    mutate(default01 = as.numeric(default == "Yes"))
+
+p1 <- ggplot(def, aes(x = balance, y = default01)) +
+    geom_point(alpha = 0.1, color = "orange") +
+    geom_smooth(method = "lm", se = FALSE) +
+    geom_hline(yintercept = c(0, 1), linetype = "dashed") +
+    labs(title = "Regresión lineal", y = "P(default)") +
+    theme(aspect.ratio = 1)
+
+p2 <- ggplot(def, aes(x = balance, y = default01)) +
+    geom_point(alpha = 0.1, color = "orange") +
+    geom_smooth(
+        method = "glm",
+        method.args = list(family = "binomial"),
+        se = FALSE
+    ) +
+    geom_hline(yintercept = c(0, 1), linetype = "dashed") +
+    labs(title = "Regresión logística", y = "P(default)") +
+    theme(aspect.ratio = 1)
+
+p1 + p2
+```
+
+Para `balance` chico la recta estima probabilidades negativas; la curva logística en cambio se mantiene en $[0, 1]$.
+
+### 0.3 Regresión logística simple con `glm()`
+
+La regresión logística es un **GLM** con respuesta Bernoulli y link logit, así que se ajusta con `glm()` indicando `family = binomial`:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+m_bal <- glm(default ~ balance, data = Default, family = binomial)
+summary(m_bal)
+```
+
+**Interpretación de $\hat\beta_1 \approx 0.0055$**: un incremento de una unidad en `balance` se asocia con un incremento de 0.0055 unidades en el **log odds** de impago (el efecto es lineal en el logaritmo de los odds, no en la probabilidad).
+
+**Predicciones**: ¿cuál es la probabilidad estimada de impago para un cliente con `balance` de 1000? ¿y de 2000? Con `predict(type = "response")` obtenemos directamente $\hat p(X)$ (sin ese argumento devuelve el predictor lineal, en la escala del logit):
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+predict(
+    m_bal,
+    newdata = data.frame(balance = c(1000, 2000)),
+    type = "response"
+) |>
+    round(3)
+```
+
+Con un saldo de 1000 la probabilidad de impago es menor al 1%, con 2000 sube a casi 60%: el efecto de `balance` en la **probabilidad** es fuertemente no lineal, aunque sea lineal en el log odds.
+
+### 0.4 Un predictor cualitativo y un confundente
+
+Ajustamos ahora la logística sólo con `student`:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+m_stu <- glm(default ~ student, data = Default, family = binomial)
+tidy(m_stu)
+```
+
+El coeficiente de `student` es **positivo**: los estudiantes tienen mayor probabilidad marginal de impago.
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+predict(
+    m_stu,
+    newdata = data.frame(student = c("Yes", "No")),
+    type = "response"
+) |>
+    round(4)
+```
+
+Pero al ajustar la logística **múltiple** con todos los predictores:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+m_full <- glm(
+    default ~ balance + income + student,
+    data = Default,
+    family = binomial
+)
+tidy(m_full)
+```
+
+¡el coeficiente de `student` cambia de signo! Para un valor fijo de `balance` e `income`, un estudiante es **menos** propenso al impago que un no estudiante. Es el ejemplo de **confundente** de las diapos, y lo podemos ver en los datos: graficamos la tasa de impago por nivel de `balance` para estudiantes y no estudiantes (las líneas punteadas son las tasas marginales de cada grupo):
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+tasas_marginales <- Default |>
+    group_by(student) |>
+    summarise(tasa = mean(default == "Yes"))
+
+t1 <- Default |>
+    mutate(bin = cut_number(balance, 10)) |>
+    group_by(bin, student) |>
+    summarise(
+        tasa = mean(default == "Yes"),
+        balance_medio = mean(balance),
+        .groups = "drop"
+    ) |>
+    ggplot(aes(x = balance_medio, y = tasa, color = student)) +
+    geom_line(linewidth = 1) +
+    geom_hline(
+        data = tasas_marginales,
+        aes(yintercept = tasa, color = student),
+        linetype = "dashed"
+    ) +
+    labs(x = "balance", y = "tasa de impago") +
+    theme(aspect.ratio = 1, legend.position = "bottom")
+
+t2 <- ggplot(Default, aes(x = student, y = balance, fill = student)) +
+    geom_boxplot() +
+    theme(aspect.ratio = 1, legend.position = "none")
+
+t1 + t2
+```
+
+Los estudiantes tienden a tener saldos más altos (boxplot), y el saldo alto es lo que se asocia al impago: por eso su tasa **marginal** es mayor (líneas punteadas), aunque **a igual nivel de `balance`** su tasa es menor (curvas). La regresión múltiple aclara lo que la marginal confunde.
+
+### 0.5 Análisis discriminante lineal con `MASS::lda()`
+
+LDA aproxima el clasificador de Bayes por otro camino: modela la distribución de $X$ **dentro** de cada clase como Normal con matriz de covarianza común, y usa el teorema de Bayes para obtener $P(Y = k \mid X = x)$:
+
+$$P(Y=k \mid X=x)= \frac{\pi_k f_k(x)}{\sum_{l=1}^K \pi_l f_l(x)}$$
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+library(MASS)
+
+lda_bal <- lda(default ~ balance + student, data = Default)
+lda_bal
+```
+
+El objeto reporta las previas estimadas $\hat\pi_k$ (las proporciones muestrales de cada clase), las medias por grupo $\hat\mu_k$ y los coeficientes del discriminante lineal (la dirección de proyección de Fisher). La predicción devuelve la clase y las probabilidades a posteriori:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+pred_lda <- predict(lda_bal)
+str(pred_lda, max.level = 1)
+```
+
+```{r}
+#| include: false
+# MASS::select() pisa a dplyr::select(); nos quedamos con la de dplyr
+select <- dplyr::select
+```
+
+### 0.6 Matriz de confusión, punto de corte y el problema del accuracy
+
+Cruzamos predicho contra observado (sobre los **mismos** datos de entrenamiento — ya sabemos que esto es optimista, lo hacemos honestamente en la parte principal):
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+conf <- table(Predicho = pred_lda$class, Observado = Default$default)
+conf
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+c(
+    accuracy = sum(diag(conf)) / sum(conf),
+    sensibilidad = conf["Yes", "Yes"] / sum(conf[, "Yes"]),
+    especificidad = conf["No", "No"] / sum(conf[, "No"])
+) |>
+    round(4)
+```
+
+El accuracy parece excelente (~97%)... pero el clasificador **trivial** que predice "No" para todo el mundo acierta el 96.67% de las veces, porque las clases están desbalanceadas. El problema real: de los clientes que **sí** caen en impago, LDA detecta menos de un cuarto (**sensibilidad** baja). Para un banco, ese es justamente el error caro.
+
+La clase predicha usa el punto de corte por defecto $P(\text{Yes} \mid X) > 0.5$. Nada nos obliga a usarlo: si bajamos el umbral a 0.2, detectamos más impagos a costa de más falsas alarmas:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+pred_02 <- ifelse(pred_lda$posterior[, "Yes"] > 0.2, "Yes", "No")
+
+conf_02 <- table(Predicho = pred_02, Observado = Default$default)
+conf_02
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+c(
+    accuracy = sum(diag(conf_02)) / sum(conf_02),
+    sensibilidad = conf_02["Yes", "Yes"] / sum(conf_02[, "Yes"]),
+    especificidad = conf_02["No", "No"] / sum(conf_02[, "No"])
+) |>
+    round(4)
+```
+
+La sensibilidad mejora mucho, la especificidad y el accuracy bajan un poco: **elegir el punto de corte es una decisión del problema**, no de la estadística. La curva ROC (parte principal) resume este compromiso para todos los umbrales a la vez.
+
+::: {.callout-warning}
+## Lo que nos falta (y motiva la parte principal)
+
+-   Evaluamos sobre los datos de **entrenamiento**: las métricas son optimistas. Necesitamos partición train/test.
+-   Comparamos modelos "a ojo", cada uno con su sintaxis (`glm`, `lda`, `knn`...) y su formato de predicción distinto.
+-   Métodos como KNN tienen hiperparámetros (el $k$) que hay que elegir con validación cruzada, no mirando el test.
+
+Todo esto es exactamente lo que `tidymodels` sistematiza.
+:::
+
+## Modelar con `tidymodels` — datos Auto {#parte-principal}
+
+En la Sección 0 usamos `glm()` y `lda()` directamente: cada función con su interfase, su `predict()` con formato propio, y las métricas calculadas a mano. Con dos modelos se banca; con cinco modelos, tuning y validación cruzada, se vuelve inmanejable. `tidymodels` unifica todo el flujo:
+
+-   `rsample`: particionar los datos (train/test) y remuestrear (validación cruzada).
+-   `parsnip`: interface unificada de modelos — la especificación no cambia al cambiar el motor.
+-   `recipes`: pre-procesamiento declarativo (dummies, normalización...) que se estima **sólo con los datos de entrenamiento**.
+-   `workflows`: empaqueta receta + modelo en un único objeto que se ajusta de una.
+-   `tune`: optimiza hiperparámetros con remuestreo.
+-   `yardstick`: métricas de performance con una sintaxis común.
+
+El flujo que vamos a recorrer, con el paquete que interviene en cada paso:
+
+```{mermaid}
+flowchart LR
+  A[("datos<br/>Auto (ISLR2)<br/>(Partes 1 y 2)")] --> B["<b>rsample</b><br/>train / test<br/>(Parte 3)"]
+  B --> C["<b>recipes + workflows</b><br/>receta y workflow<br/>(Parte 4)"]
+  C --> D["<b>parsnip</b><br/>logística · LDA · KNN<br/>(Partes 5, 6 y 7)"]
+  D --> E["<b>tune</b><br/>CV para elegir k<br/>(Parte 7)"]
+  E --> F["<b>yardstick</b><br/>métricas · matriz de confusión · ROC<br/>(Parte 8)"]
+```
+
+::: {.callout-tip}
+## Para profundizar: Tidy Modeling with R
+
+El libro de referencia de este enfoque es [**Tidy Modeling with R**](https://www.tmwr.org) (Kuhn & Silge, O'Reilly). Capítulos que acompañan este lab:
+
+-   [Cap. 5 — Spending our data](https://www.tmwr.org/splitting): partición train/test con `rsample`.
+-   [Cap. 6 — Fitting models with parsnip](https://www.tmwr.org/models): especificación tipo/engine/modo.
+-   [Cap. 7 — A model workflow](https://www.tmwr.org/workflows): por qué empaquetar receta + modelo.
+-   [Cap. 8 — Feature engineering with recipes](https://www.tmwr.org/recipes): `step_dummy()`, `step_normalize()` y amigos.
+-   [Cap. 9 — Judging model effectiveness](https://www.tmwr.org/performance): métricas de clasificación, ROC y AUC.
+-   [Cap. 10 — Resampling](https://www.tmwr.org/resampling) y [Cap. 12 — Model tuning](https://www.tmwr.org/tuning): validación cruzada y elección de hiperparámetros.
+
+También el tutorial oficial [Get Started: Preprocess your data with recipes](https://www.tidymodels.org/start/recipes/) de tidymodels.org.
+:::
+
+### Parte 1: Los datos
+
+Es el ejercicio 14 del capítulo 4 del ISLR: construir un modelo para predecir si un auto tiene consumo **alto o bajo** de combustible, con el conjunto `Auto` del paquete `ISLR2` (392 autos, con su rendimiento `mpg`, cilindrada, peso, potencia, origen...).
+
+1.  Construya la variable a predecir `alto_consumo`: vale 1 si `mpg` es mayor a la mediana de `mpg` y 0 en caso contrario.
+2.  Convierta a factor las variables categóricas (`cylinders`, `origin`) y elimine `mpg` (¡la respuesta se construyó con ella!) y `name`.
+
+```{r}
+#| code-fold: false
+data(Auto, package = "ISLR2")
+
+auto <- Auto |>
+    mutate(
+        alto_consumo = if_else(mpg > median(mpg), 1, 0),
+        alto_consumo = factor(alto_consumo, levels = c(1, 0)),
+        cylinders = factor(cylinders),
+        origin = factor(
+            origin,
+            levels = 1:3,
+            labels = c("Americano", "Europeo", "Japones")
+        )
+    ) |>
+    select(-mpg, -name)
+
+glimpse(auto)
+```
+
+::: {.callout-important}
+## El primer nivel del factor es el "evento"
+
+`yardstick` toma por defecto el **primer nivel** del factor respuesta como la clase de interés (el "evento" para sensibilidad, curva ROC, etc.). Por eso definimos `levels = c(1, 0)`: la clase 1 (alto consumo) es el evento. Si te olvidás de esto, las métricas quedan calculadas "al revés" (el evento pasa a ser la clase 0).
+:::
+
+Descartamos `mpg` porque la respuesta es una función determinística de ella (sería hacer trampa: un modelo con `mpg` clasifica perfecto y no aprende nada útil), y `name` porque es un identificador.
+
+### Parte 2: Explorar los datos
+
+1.  Explore gráficamente la relación entre los predictores numéricos y la respuesta con boxplots.
+2.  Para los predictores categóricos (`cylinders`, `origin`) use gráficos de barras.
+3.  ¿Qué predictores considera más relevantes?
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# Para variables numéricas usamos un boxplot
+auto |>
+    select(-origin, -cylinders) |>
+    pivot_longer(-alto_consumo, names_to = "var", values_to = "val") |>
+    ggplot(aes(y = alto_consumo, x = val)) +
+    geom_boxplot(aes(fill = alto_consumo)) +
+    facet_wrap(~var, scales = "free_x") +
+    theme(legend.position = "none") +
+    xlab("valor de la variable")
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# Para variables categóricas un barplot
+auto |>
+    select(origin, cylinders, alto_consumo) |>
+    pivot_longer(-alto_consumo, names_to = "var", values_to = "val") |>
+    ggplot(aes(x = val, fill = alto_consumo)) +
+    geom_bar(position = position_dodge()) +
+    facet_wrap(~var, scales = "free_x") +
+    xlab("valor de la variable") +
+    labs(y = "Cantidad")
+```
+
+`displacement`, `weight` y `horsepower` separan muy bien las dos clases (los autos de alto consumo son más grandes, pesados y potentes); `cylinders` y `origin` también discriminan (casi todos los de 8 cilindros son de alto consumo, casi todos los europeos y japoneses de bajo). `acceleration` y `year` aportan menos.
+
+### Parte 3: Partición train/test con `rsample`
+
+📖 [TMwR cap. 5 — Spending our data](https://www.tmwr.org/splitting)
+
+En la Sección 0 evaluamos sobre los datos de entrenamiento y quedamos advertidos: para medir honestamente hay que separar un conjunto de testeo **antes** de modelar.
+
+1.  Particione los datos: 3/4 para entrenamiento, 1/4 para testeo, con `initial_split()`.
+2.  Use `strata = alto_consumo`. ¿Por qué conviene estratificar?
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+set.seed(1234)
+auto_split <- initial_split(auto, prop = 3 / 4, strata = alto_consumo)
+auto_train <- training(auto_split)
+auto_test <- testing(auto_split)
+
+auto_split
+```
+
+Estratificar hace el muestreo por separado dentro de cada clase, garantizando que la proporción de altos/bajos consumos sea la misma en train y test. Acá las clases están balanceadas (mediana como corte) y el efecto es menor, pero con clases desbalanceadas como en `Default` es fundamental. Fijamos la semilla (`set.seed`) para que la partición sea reproducible.
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# Verificamos las proporciones en cada conjunto
+bind_rows(
+    train = count(auto_train, alto_consumo),
+    test = count(auto_test, alto_consumo),
+    .id = "conjunto"
+) |>
+    group_by(conjunto) |>
+    mutate(prop = n / sum(n))
+```
+
+### Parte 4: Receta y workflow
+
+📖 [TMwR cap. 7 — A model workflow](https://www.tmwr.org/workflows) y [cap. 8 — Feature engineering with recipes](https://www.tmwr.org/recipes)
+
+Una **receta** (`recipes`) declara el pre-procesamiento: qué es respuesta y qué es predictor (la fórmula), y qué transformaciones aplicar. Los pasos se **estiman** con los datos de entrenamiento y se **aplican** a cualquier conjunto (train, test, datos nuevos) — así no filtramos información del test.
+
+1.  Defina una receta común para todos los modelos: `alto_consumo ~ .` sobre los datos de **entrenamiento**, con `step_dummy()` para las categóricas.
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+auto_recipe <- recipe(
+    alto_consumo ~ .,
+    data = auto_train
+) |>
+    step_dummy(origin, cylinders)
+
+auto_recipe
+```
+
+Un **workflow** empaqueta la receta y el modelo en un único objeto: `fit()` sobre el workflow estima la receta y ajusta el modelo de una, y `predict()`/`augment()` aplican automáticamente el pre-procesamiento a los datos nuevos. La estructura general que vamos a repetir para cada modelo:
+
+```{r}
+#| eval: false
+#| code-fold: false
+mi_workflow <- workflow() |>
+    add_recipe(auto_recipe) |> # el pre-procesamiento
+    add_model(mi_spec) # la especificación de parsnip
+
+mi_modelo <- mi_workflow |>
+    fit(auto_train)
+```
+
+### Parte 5: Regresión logística
+
+📖 [TMwR cap. 6 — Fitting models with parsnip](https://www.tmwr.org/models)
+
+Recordemos los tres pasos de `parsnip`: **tipo de modelo** (`logistic_reg()`), **motor** (`set_engine("glm")` — el mismo `glm()` de la Sección 0) y **modo** (acá no hace falta: una regresión logística sólo puede ser clasificación).
+
+1.  Especifique el modelo y ajústelo con un workflow sobre los datos de entrenamiento.
+2.  Extraiga los coeficientes con `tidy()`. ¿Qué variables aparecen asociadas al alto consumo?
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# Especificamos el modelo
+reglog_spec <- logistic_reg() |>
+    set_engine("glm")
+
+# Definimos el workflow
+reglog_workflow <- workflow() |>
+    add_recipe(auto_recipe) |>
+    add_model(reglog_spec)
+
+# Ajustamos el modelo
+reglog_model <- reglog_workflow |>
+    fit(auto_train)
+
+reglog_model
+```
+
+Como el motor es `glm`, todo lo que sabemos de la Sección 0 aplica: los coeficientes están en la escala del log odds y los recuperamos ordenados con `tidy()`:
+
+```{r}
+library(dotwhisker)
+
+reglog_model %>% 
+  extract_fit_parsnip() %>% 
+  dwplot()
+```
+
+::: {.callout-note}
+## ¿Qué clase modela `glm` acá?
+
+Ojo con un detalle: `parsnip` modela la probabilidad del **evento** (el primer nivel, la clase 1 de alto consumo). Coeficientes positivos aumentan el log odds de *alto consumo*: `weight` y `displacement` tienen el signo esperado.
+:::
+
+### Parte 6: Análisis discriminante lineal
+
+Los modelos de discriminante no vienen en el `parsnip` base: están en la extensión `discrim` (ya la cargamos al inicio). El tipo de modelo es `discrim_linear()` y el motor `MASS` — el mismo `lda()` de la Sección 0, pero con la misma interfase que cualquier otro modelo.
+
+1.  Especifique y ajuste LDA con un workflow.
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# Especificamos el modelo
+lda_spec <- discrim_linear(
+    mode = "classification" # Es el único posible
+) |>
+    set_engine("MASS")
+
+# Definimos el workflow
+lda_workflow <- workflow() |>
+    add_recipe(auto_recipe) |>
+    add_model(lda_spec)
+
+# Ajustamos el modelo
+lda_model <- lda_workflow |>
+    fit(auto_train)
+
+lda_model
+```
+
+Notar que **lo único** que cambió respecto a la Parte 5 es la especificación del modelo: la receta, el workflow, el `fit()` y (veremos) la predicción y las métricas son idénticos. Esa es la gracia de `tidymodels`.
+
+### Parte 7: KNN con validación cruzada para elegir $k$
+
+📖 [TMwR cap. 10 — Resampling](https://www.tmwr.org/resampling) y [cap. 12 — Model tuning](https://www.tmwr.org/tuning)
+
+El número de vecinos $k$ es un **hiperparámetro**: no se estima del ajuste, hay que elegirlo. Elegirlo mirando el test sería trampa (el test se usa una sola vez, al final); lo correcto es **validación cruzada** dentro del entrenamiento.
+
+1.  Construya una receta para KNN agregando `step_zv()` y `step_normalize()` a la receta común. ¿Por qué KNN necesita normalizar?
+2.  Especifique `nearest_neighbor()` con `neighbors = tune()` y motor `kknn`.
+3.  Genere 5 particiones de validación cruzada con `vfold_cv()` y una grilla de valores de $k$ con `grid_regular()`.
+4.  Ajuste con `tune_grid()`, visualice los resultados con `autoplot()` y elija el mejor $k$ según AUC.
+5.  Finalice el workflow con el $k$ elegido y ajuste sobre todo el entrenamiento.
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# KNN necesita las variables en la misma escala: la distancia euclídea
+# mezcla unidades (weight en libras vs acceleration en segundos) y las
+# variables de rango grande dominarían el cálculo de los vecinos.
+# step_zv() elimina columnas de varianza cero: hay tan pocos autos de 5
+# cilindros que su dummy queda constante en alguna partición de CV, y una
+# columna constante no se puede escalar.
+knn_recipe <- auto_recipe |>
+    step_zv(all_predictors()) |>
+    step_normalize(all_numeric_predictors())
+
+# Con tune() marcamos el hiperparámetro a ajustar
+knn_spec <- nearest_neighbor(
+    mode = "classification",
+    neighbors = tune()
+) |>
+    set_engine("kknn")
+
+knn_workflow <- workflow() |>
+    add_recipe(knn_recipe) |>
+    add_model(knn_spec)
+
+# 5 particiones de validación cruzada dentro del entrenamiento
+set.seed(1234)
+knn_cv <- vfold_cv(auto_train, v = 5)
+
+# Grilla de candidatos: k entre 2 y 17 (~ sqrt(n))
+knn_grid <- grid_regular(neighbors(range = c(2, 17)), levels = 15)
+
+# Ajustamos cada candidato en cada partición: 15 x 5 = 75 ajustes
+knn_tune <- tune_grid(
+    knn_workflow,
+    resamples = knn_cv,
+    grid = knn_grid
+)
+
+autoplot(knn_tune)
+```
+
+El perfil muestra cómo cambian las métricas de validación cruzada con $k$. Elegimos el mejor según el área bajo la curva ROC:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+best_k <- knn_tune |>
+    select_best(metric = "roc_auc")
+
+best_k
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# Finalizamos el workflow con el k elegido y ajustamos con TODO el train
+knn_workflow_final <- finalize_workflow(knn_workflow, best_k)
+
+knn_model <- knn_workflow_final |>
+    fit(auto_train)
+
+knn_model
+```
+
+El mejor número de vecinos según la validación cruzada fue $k = `r best_k$neighbors`$.
+
+### Parte 8: Evaluar y comparar en el test con `yardstick`
+
+📖 [TMwR cap. 9 — Judging model effectiveness](https://www.tmwr.org/performance)
+
+
+Recién ahora tocamos el test. `augment()` agrega a los datos la clase predicha (`.pred_class`, con corte 0.5) y las probabilidades de cada clase (`.pred_1`, `.pred_0`); sobre eso `yardstick` calcula todas las métricas con la misma sintaxis.
+
+1.  Defina un `metric_set()` con `accuracy`, `sens` y `spec` y calcúlelo para los tres modelos sobre el test.
+2.  Calcule además el AUC de cada modelo (necesita `.pred_1`, la probabilidad, no la clase).
+3.  Grafique las matrices de confusión y las curvas ROC de los tres modelos.
+4.  ¿Con cuál modelo se queda?
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+auto_metrics <- metric_set(accuracy, sens, spec)
+models <- list("reglog" = reglog_model, "lda" = lda_model, "knn" = knn_model)
+
+results <- lapply(models, function(model) {
+    model |>
+        augment(new_data = auto_test) |> # predice clase y probabilidades
+        auto_metrics(truth = alto_consumo, estimate = .pred_class)
+})
+
+results <- list_rbind(results, names_to = "model")
+
+results |>
+    select(-.estimator) |>
+    pivot_wider(names_from = .metric, values_from = .estimate)
+```
+
+Las métricas de clase dependen del corte 0.5; el AUC resume la capacidad de ordenar bien a los autos para **todos** los cortes posibles:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+aucs <- lapply(models, function(model) {
+    model |>
+        augment(new_data = auto_test) |>
+        roc_auc(truth = alto_consumo, .pred_1)
+})
+
+list_rbind(aucs, names_to = "model")
+```
+
+**Matrices de confusión**: `conf_mat()` la construye y `autoplot()` la grafica. Para comparar los tres modelos lado a lado hacemos el conteo a mano y facetamos:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# Un solo modelo, con las funciones de yardstick
+reglog_model |>
+    augment(new_data = auto_test) |>
+    conf_mat(truth = alto_consumo, estimate = .pred_class) |>
+    autoplot(type = "heatmap")
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# Los tres modelos lado a lado
+mat_conf <- lapply(models, function(model) {
+    model |>
+        augment(new_data = auto_test) |>
+        count(alto_consumo, .pred_class) |>
+        mutate(.pred_class = factor(.pred_class, levels = c(0, 1)))
+    # Reordenamos sólo para mostrar el eje y con el 1 arriba
+})
+
+mat_conf <- list_rbind(mat_conf, names_to = "model")
+
+mat_conf |>
+    ggplot(aes(x = alto_consumo, y = .pred_class)) +
+    geom_tile(aes(fill = n)) +
+    geom_text(aes(label = n), color = "white") +
+    labs(x = "Observado", y = "Predicho") +
+    theme(legend.position = "none") +
+    facet_wrap(~model, ncol = 3)
+```
+
+**Curvas ROC**: sensibilidad contra 1 − especificidad al mover el punto de corte de 1 a 0. La diagonal punteada es un clasificador que ordena al azar (AUC = 0.5); cuanto más pegada al vértice superior izquierdo, mejor:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+curves <- lapply(models, function(model) {
+    model |>
+        augment(new_data = auto_test) |>
+        roc_curve(truth = alto_consumo, .pred_1)
+})
+
+curves <- list_rbind(curves, names_to = "model")
+
+ggplot(curves, aes(x = 1 - specificity, y = sensitivity, color = model)) +
+    geom_path() +
+    coord_equal() +
+    geom_abline(intercept = 0, slope = 1, linetype = "dashed") +
+    labs(
+        x = "1 - Especificidad",
+        y = "Sensibilidad",
+        color = "Modelo"
+    )
+```
+
+Los tres modelos andan muy bien en estos datos (AUC en el entorno de 0.93–0.94): las clases se separan fácil, como anticipaba la exploración de la Parte 2. Con AUC tan parecidos, la regresión logística se queda con la mejor accuracy al corte 0.5 y tiene a favor la interpretabilidad de sus coeficientes; KNN pagó el costo de tunear $k$ sin una ganancia clara.
+
+::: {.callout-note}
+## El punto de corte, otra vez
+
+`.pred_class` usa el corte 0.5, pero — como vimos con `Default` en la Sección 0.6 — el corte es una decisión del problema. Si el costo de los errores es asimétrico, conviene elegirlo mirando la curva ROC (o directamente las probabilidades `.pred_1`). En el último ejercicio de "¡Tu turno!" lo van a hacer.
+:::
+
+## ¡Tu turno!
+
+Ahora les toca a ustedes, con el ejercicio 16 del capítulo 4 del ISLR: predecir si un suburbio de Boston tiene una **tasa de crimen alta**, usando el conjunto `Boston` del paquete `ISLR2`. La idea es repetir el flujo completo de la parte principal (los objetos `auto_*` quedan como referencia de sintaxis).
+
+```{r}
+#| code-fold: false
+data(Boston, package = "ISLR2")
+
+glimpse(Boston)
+```
+
+### Ejercicio 1
+
+Construí la variable a predecir `crimen_alto`: vale 1 si `crim` es mayor a la mediana de `crim` y 0 en caso contrario. Definila como factor cuidando el orden de los niveles, convertí `chas` a factor y eliminá `crim` del conjunto. ¿Por qué hay que eliminarla?
+
+```{r}
+# Escribí tu solución acá
+
+```
+
+### Ejercicio 2
+
+Explorá gráficamente la relación entre los predictores y `crimen_alto` (boxplots para las numéricas, barras para `chas`). ¿Qué predictores parecen más prometedores?
+
+```{r}
+# Escribí tu solución acá
+
+```
+
+### Ejercicio 3
+
+Particioná los datos en entrenamiento (3/4) y testeo (1/4), estratificando por la respuesta. Nombralos `boston_train` y `boston_test`.
+
+```{r}
+# Escribí tu solución acá
+
+```
+
+### Ejercicio 4
+
+Definí una receta común y escogé **dos** modelos entre: regresión logística, LDA, QDA (`discrim_quad()`), Naive Bayes (`naive_Bayes()`) y KNN. Ajustalos sobre el entrenamiento usando workflows. (Si elegís KNN, acordate de normalizar y de tunear $k$ como en la Parte 7.)
+
+```{r}
+# Escribí tu solución acá
+
+```
+
+### Ejercicio 5
+
+Reportá la performance de tus dos modelos sobre el test: `accuracy`, sensibilidad, especificidad y AUC, más la matriz de confusión y la curva ROC de cada uno. ¿Con cuál modelo te quedás y por qué?
+
+```{r}
+# Escribí tu solución acá
+
+```
+
+### Ejercicio 6
+
+Con la regresión logística: en vez del corte 0.5 de `.pred_class`, clasificá como crimen alto a los suburbios con `.pred_1` mayor a 0.3, y recalculá sensibilidad y especificidad. ¿Qué cambió y por qué? ¿En qué contexto preferirías este corte?
+
+```{r}
+# Escribí tu solución acá
+
+```
