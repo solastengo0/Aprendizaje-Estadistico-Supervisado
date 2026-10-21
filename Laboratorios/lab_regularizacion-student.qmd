@@ -509,9 +509,9 @@ lambda_grid <- grid_regular(penalty(range = c(-5, 0)),
 
 # 50 candidatos x 5 particiones = 250 evaluaciones (glmnet las hace volando)
 lasso_cv_tune <- tune_grid(
-    lasso_wf,
-    resamples = office_cv,
-    grid = lambda_grid
+    lasso_wf, #workflof
+    resamples = office_cv, # como quiero hacer ese resample
+    grid = lambda_grid # grilla
 )
 
 lasso_cv_tune |>
@@ -590,7 +590,7 @@ Cada `split` reporta el tamaño del análisis (siempre igual al train: la remues
 #| attr-output: '.details summary="Resultado"'
 lasso_boot_tune <- tune_grid(
     lasso_wf,
-    resamples = office_boot,
+    resamples = office_boot, # para hacer con bootstrap  se cambia el resamples en esta linea
     grid = lambda_grid
 )
 
@@ -679,26 +679,65 @@ glimpse(College)
 Particioná los datos en entrenamiento (3/4) y testeo (1/4). Nombralos `college_train` y `college_test`, y fijá una semilla para que sea reproducible.
 
 ```{r}
-# Escribí tu solución acá
+#| attr-output: '.details summary="Resultado"'
+set.seed(1234)
 
+College_split <- initial_split(College, prop = 3 / 4, strata = Private)
+college_train <- training(College_split)
+college_test <- testing(College_split)
+
+College_split
 ```
 
-### Ejercicio 2
+### Ejercicio 2 
 
 Ajustá un modelo lineal por mínimos cuadrados usando `parsnip`. Reportá el RMSE en entrenamiento y en testeo usando `augment()`. ¿Cuál de los dos errores es más creíble como medida de performance futura? Alternativamente, especificá y ajustá el mismo modelo usando un `workflow`.
 
 ```{r}
-# Escribí tu solución acá
+mod <- linear_reg() %>%
+  set_engine("lm")
 
+mod_fit <- mod %>% 
+  fit(Apps ~ ., data = college_test)
+
+bind_rows(
+  entrenamiento = mod_fit %>% 
+    augment(new_data = college_train) %>% 
+    rmse(truth = Apps, estimate = .pred),
+  testeo = mod_fit %>% 
+    augment(new_data = college_test) %>% 
+    rmse(truth = Apps, estimate = .pred),
+  .id = "conjunto"
+)
+
+## !! Ver como hacer esto sin usar bind_rows
 ```
+
+```{r}
+# !! Chequear esto!
+
+college_rec <- recipe(Apps ~ ., data = college_train) |>
+    step_dummy(Private) |>
+    step_zv(all_predictors()) |> # Quita variables constantes (que no suman info)
+    step_normalize(all_numeric_predictors()) # Normaliza todas las variables predictoras numericas
+
+college_rec
+```
+
 
 ### Ejercicio 3
 
 Ajustá un modelo lineal utilizando **ridge**: especificalo con `parsnip`, motor `glmnet`, con `mixture = 0` y la penalidad fija en 0. Mostrá los coeficientes con `tidy()` y reportá el RMSE de entrenamiento y testeo con `augment()`. ¿Cómo se comparan los errores con los de MCO?
 
 ```{r}
-# Escribí tu solución acá
+ridge_spec_0 <- linear_reg(penalty = 0, mixture = 0) %>% 
+    set_mode("regression") %>% 
+    set_engine("glmnet")
 
+ridge_fit_0 <- ridge_spec_0 %>% 
+  fit(Apps ~ ., data=college_train)
+
+tidy(ridge_fit_0)
 ```
 
 ### Ejercicio 4
@@ -706,8 +745,18 @@ Ajustá un modelo lineal utilizando **ridge**: especificalo con `parsnip`, motor
 Aunque lo ajustamos con $\lambda = 0$, `glmnet` calculó **todo el camino de regularización** (Parte 5). Usando `autoplot()` sobre el ajuste anterior: ¿entre qué valores es razonable buscar $\lambda$ para estos datos? Mostrá los coeficientes para un $\lambda$ grande (por ejemplo 1000) con `tidy(penalty = 1000)` y comparalos con los de $\lambda = 0$.
 
 ```{r}
-# Escribí tu solución acá
+ridge_spec <- linear_reg(penalty = 0.1, mixture = 0) |> # en mixture un 0 es un ridge y un 1 es un lazzo
+    set_engine("glmnet")
 
+ridge_fit <- workflow() |>
+    add_recipe(office_rec) |>
+    add_model(ridge_spec) |>
+    fit(office_train)
+
+ridge_fit |>
+    extract_fit_parsnip() |>
+    autoplot() +
+    labs(title = "Ridge: camino de regularización")
 ```
 
 ### Ejercicio 5

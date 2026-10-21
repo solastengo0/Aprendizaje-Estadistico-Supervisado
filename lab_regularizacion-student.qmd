@@ -1,0 +1,769 @@
+---
+title: "Laboratorio: Regularización y bootstrap"
+subtitle: "Aprendizaje Estadístico Supervisado 2026 | IESTA - Udelar"
+author: "Tu nombre"
+date: '2026-09-27'
+quarto-required: ">=1.3.0"
+lang: es
+format:
+    html:
+        code-fold: true
+        code-summary: "Ver el código"
+        toc: true
+        toc-depth: 3
+        page-layout: full
+        embed-resources: true
+        self-contained-math: true
+execute:
+  warning: false
+  message: false
+params:
+  hide_answers: true
+
+---
+
+
+## Requisitos mínimos
+
+-   RStudio \>= 2023.12.1
+
+-   R \>= 4.4.0
+
+-   Quarto \>= 1.3.0
+
+#### Configuración del ambiente
+
+##### Instalación
+
+```{r}
+#| eval: false
+pkg <- c(
+    "tidyverse", # Manipulación de datos y gráficos (incluye ggplot2 y dplyr).
+    "tidymodels", # Colección de paquetes para modelar: parsnip, rsample, yardstick, tune...
+    "ISLR2", # Datos del libro An Introduction to Statistical Learning (College).
+    "schrute", # Los guiones de The Office, los datos de la parte principal.
+    "glmnet", # Motor de los modelos regularizados (ridge, lasso, elastic net).
+    "kknn", # Motor para el modelo de vecinos más cercanos.
+    "ggrepel", # Etiquetas de los caminos de regularización (lo usa autoplot).
+    "boot", # Funciones de bootstrap clásicas: boot(), boot.ci().
+    "bootstrap" # Sólo por los datos law/law82 del ejemplo original de Efron.
+)
+
+# Esto es necesario solamente una vez
+
+install.packages(pkg)
+```
+
+##### Carga de paquetes en la sesión
+
+```{r}
+library(tidyverse)
+library(tidymodels)
+library(ISLR2)
+library(schrute)
+library(boot)
+```
+
+## Sección 0 — Repaso: bootstrap con R base
+
+
+::: {.callout-note}
+## ¿Qué es esta sección?
+
+En las clases teóricas vieron **la idea** del bootstrap con el ejemplo clásico de Efron (las universidades de derecho) y **los resultados** de aplicarlo; lo que no vieron es **el código**. Esta sección lo reproduce paso a paso con el paquete `boot`; desplegá "Ver el código" en cada bloque. Si esto te resulta fluido, saltá directo a la [Parte principal](#parte-principal): el foco del laboratorio es la regularización con `tidymodels`, donde el bootstrap va a reaparecer como método de remuestreo.
+
+📖 Referencia: [ISLR sección 5.2 — The Bootstrap](https://www.statlearning.com/) es la parte del libro que acompaña esta sección.
+:::
+
+El problema: tenemos **una sola muestra** y un estimador $\hat\theta = s(y_1, \ldots, y_n)$ de un parámetro $\theta = t(F)$, y queremos conocer la distribución de $\hat\theta$ (su desvío, su sesgo, un intervalo de confianza). Si pudiéramos muestrear repetidamente de la población $F$ sería fácil; como no podemos, el bootstrap **remuestrea de la muestra**: usa la distribución empírica $\hat F$ en lugar de $F$, lo que equivale a sortear muestras **con reposición** de los datos observados.
+
+### 0.1 El problema y los datos
+
+Ejemplo original de Efron: la correlación entre el puntaje de la prueba de admisión (`LSAT`) y la escolaridad (`GPA`) en las escuelas de derecho de Estados Unidos. La "población" son las 82 escuelas (`law82`) y la muestra observada son 15 de ellas (`law`). En un problema real sólo tendríamos la muestra; acá la población nos va a servir para evaluar qué tan bien anduvo el bootstrap.
+
+```{r}
+#| code-fold: false
+data(law, package = "bootstrap")
+data(law82, package = "bootstrap")
+
+law
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+ggplot(law, aes(x = LSAT, y = GPA)) +
+    geom_point(size = 2, color = "#88398A") +
+    labs(title = "La muestra: 15 escuelas de derecho") +
+    theme(aspect.ratio = 1)
+```
+
+El parámetro de interés es la correlación $\theta$ entre ambas variables, y el estimador es la correlación muestral:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+cor(law$LSAT, law$GPA)
+```
+
+¿Qué tan confiable es ese 0.776 calculado con 15 observaciones? Esa es exactamente la pregunta que el bootstrap responde.
+
+### 0.2 Una muestra bootstrap a mano
+
+Una muestra bootstrap es una muestra aleatoria simple **con reposición**, del mismo tamaño que la original. Sortearla es una línea de R; notar que algunas escuelas aparecen repetidas y otras no aparecen:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+set.seed(1234)
+law[sample(1:15, replace = TRUE), ]
+```
+
+Cada muestra bootstrap da una réplica $\hat\theta^*_b$ del estimador. Hagamos tres a mano para ver que efectivamente cambia:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+replicate(3, {
+    remuestra <- law[sample(1:15, replace = TRUE), ]
+    cor(remuestra$LSAT, remuestra$GPA)
+})
+```
+
+### 0.3 $B$ réplicas con `boot()`
+
+Para hacerlo en serio usamos `boot(data, statistic, R)` del paquete `boot`. El argumento `statistic` es una función de dos argumentos: los datos y un vector de índices `i` que define la remuestra; `boot()` se encarga de sortear los índices con reposición `R` veces:
+
+```{r}
+#| code-fold: false
+theta_hat <- function(d, i) {
+    cor(d[i, 1], d[i, 2])
+}
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+set.seed(9373564)
+cor_b <- boot(data = law, statistic = theta_hat, R = 5000)
+cor_b
+```
+
+El objeto guarda la estimación original (`t0`) y las 5000 réplicas (`t`). La distribución bootstrap de $\hat\theta$:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+data.frame(theta = cor_b$t) |>
+    ggplot(aes(x = theta)) +
+    geom_histogram(bins = 40, fill = "#88398A", color = "white") +
+    geom_vline(xintercept = cor_b$t0, linetype = "dashed") +
+    labs(
+        x = expression(hat(theta)^"*"),
+        y = "Cantidad de réplicas",
+        title = "Distribución bootstrap de la correlación"
+    )
+```
+
+La distribución es claramente **asimétrica** (la correlación está acotada en 1): otra razón para no confiar ciegamente en aproximaciones normales con $n = 15$.
+
+### 0.4 Error estándar, sesgo y corrección
+
+Con las réplicas en la mano, aproximamos cualquier característica de la distribución de $\hat\theta$:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+c(
+    se_boot = sd(cor_b$t),
+    media_boot = mean(cor_b$t),
+    quantile(cor_b$t, c(0.05, 0.25, 0.5, 0.75, 0.95))
+) |>
+    round(4)
+```
+
+El **sesgo** se estima comparando la media de las réplicas con la estimación original, $\widehat{Sesgo}(\hat\theta) = \frac{1}{B}\sum_b \hat\theta^*_b - \hat\theta$, y la estimación corregida por sesgo es $\tilde\theta = 2\hat\theta - \frac{1}{B}\sum_b \hat\theta^*_b$:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+sesgo_boot <- mean(cor_b$t) - cor_b$t0
+
+c(
+    sesgo = sesgo_boot,
+    original = cor_b$t0,
+    corregida = cor_b$t0 - sesgo_boot
+) |>
+    round(4)
+```
+
+::: {.callout-warning}
+## La corrección por sesgo puede ser peligrosa
+
+Como vimos en la teoría, la corrección resta una estimación **ruidosa** del sesgo: puede alejarnos del verdadero valor en lugar de acercarnos (en este ejemplo pasa, lo verificamos en 0.6). En la práctica se usa con cautela; el error estándar bootstrap, en cambio, suele ser muy confiable.
+:::
+
+### 0.5 Intervalo de confianza percentil
+
+El IC percentil al $100(1-\alpha)\%$ toma los percentiles $\alpha/2$ y $1 - \alpha/2$ de la distribución bootstrap. `boot.ci()` lo calcula (y `quantile()` sobre las réplicas da lo mismo):
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+boot.ci(cor_b, conf = 0.95, type = "perc")
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+quantile(cor_b$t, c(0.025, 0.975))
+```
+
+Notar que el intervalo es asimétrico alrededor de 0.776: hereda la asimetría de la distribución bootstrap, algo que un IC del tipo $\hat\theta \pm 1.96 \, se$ no puede hacer.
+
+### 0.6 ¿Qué tan bien anduvo? Comparación con la población
+
+Acá tenemos el lujo de conocer la "población" de 82 escuelas:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+c(
+    poblacional = cor(law82$LSAT, law82$GPA),
+    muestral = cor_b$t0,
+    corregida_por_sesgo = cor_b$t0 - sesgo_boot
+) |>
+    round(4)
+```
+
+La correlación muestral sobreestima a la poblacional (0.776 contra 0.760); el desvío estándar bootstrap (~0.13) es muy parecido al que se obtiene simulando de la población verdadera (0.1302, visto en la teoría). El bootstrap aproximó muy bien la **variabilidad** del estimador usando sólo la muestra, que es para lo que lo vamos a usar de acá en adelante.
+
+::: {.callout-warning}
+## Lo que nos falta (y motiva la parte principal)
+
+-   Acá el "estimador" era una correlación; en aprendizaje supervisado el objeto que remuestreamos alimenta **modelos de predicción** con hiperparámetros que hay que elegir.
+-   Escribir el sorteo de remuestras a mano para cada modelo no escala: `rsample` sistematiza el remuestreo (`vfold_cv()` para validación cruzada, `bootstraps()` para bootstrap) con la misma interfase.
+-   En la parte principal usamos ambos para elegir el $\lambda$ de los modelos regularizados, y vas a ver que `bootstraps()` hace exactamente lo mismo que la Sección 0.2: MAS con reposición de las filas.
+:::
+
+## Regularización con `tidymodels` — datos The Office {#parte-principal}
+
+¿Por qué buscar alternativas a mínimos cuadrados? Cuando hay **muchos predictores** (incluso $p > n$) o predictores muy correlacionados, los coeficientes de MCO tienen varianza enorme y el modelo sobreajusta. La **regularización** agrega a la función objetivo una penalidad sobre el tamaño de los coeficientes, que los "encoge" hacia cero:
+
+$$\text{Ridge:} \quad \sum_{i=1}^n \left( y_i - \beta_0 - \sum_{j=1}^p \beta_j x_{ij} \right)^2 + \lambda \sum_{j=1}^p \beta_j^2$$
+
+$$\text{Lasso:} \quad \sum_{i=1}^n \left( y_i - \beta_0 - \sum_{j=1}^p \beta_j x_{ij} \right)^2 + \lambda \sum_{j=1}^p |\beta_j|$$
+
+-   **Ridge** ($\ell_2$) encoge todos los coeficientes pero nunca los vuelve exactamente cero.
+-   **Lasso** ($\ell_1$) puede dejar coeficientes **exactamente en cero**: además de regularizar, **selecciona variables**.
+-   $\lambda \geq 0$ controla el compromiso sesgo–varianza: $\lambda = 0$ es MCO, $\lambda \to \infty$ es el modelo nulo. Es un **hiperparámetro**: se elige con remuestreo (validación cruzada o bootstrap), nunca mirando el test.
+
+
+Seguimos un ejemplo del blog de Julia Silge, co-autora de `tidymodels`: [predecir la calificación en IMDB de los episodios de The Office con lasso](https://juliasilge.com/blog/lasso-the-office/). El flujo completo, con el paquete que interviene en cada paso:
+
+```{mermaid}
+flowchart LR
+  A[("datos<br/>theoffice (schrute)<br/>(Partes 1 y 2)")] --> B["<b>rsample</b><br/>train / test<br/>(Parte 3)"]
+  B --> C["<b>recipes + workflows</b><br/>receta y workflow<br/>(Parte 4)"]
+  C --> D["<b>parsnip + glmnet</b><br/>ridge · lasso<br/>(Parte 5)"]
+  D --> E["<b>tune</b><br/>CV y bootstrap para elegir λ<br/>(Partes 6 y 7)"]
+  E --> F["<b>yardstick</b><br/>RMSE en test · coeficientes<br/>(Parte 8)"]
+```
+
+::: {.callout-tip}
+## Para profundizar: Tidy Modeling with R
+
+El libro de referencia de este enfoque es [**Tidy Modeling with R**](https://www.tmwr.org) (Kuhn & Silge, O'Reilly). Capítulos que acompañan este lab:
+
+-   [Cap. 5 — Spending our data](https://www.tmwr.org/splitting): partición train/test con `rsample`.
+-   [Cap. 8 — Feature engineering with recipes](https://www.tmwr.org/recipes): `step_dummy()`, `step_normalize()` y amigos.
+-   [Cap. 10 — Resampling for evaluating performance](https://www.tmwr.org/resampling): validación cruzada **y bootstrap** como métodos de remuestreo.
+-   [Cap. 12 — Model tuning](https://www.tmwr.org/tuning) y [cap. 13 — Grid search](https://www.tmwr.org/grid-search): elegir $\lambda$ con `tune_grid()`.
+
+Para la parte estadística de ridge y lasso, [ISLR cap. 6 — Linear Model Selection and Regularization](https://www.statlearning.com/). Y el post original de este ejemplo: [LASSO regression using tidymodels and #TidyTuesday data for The Office](https://juliasilge.com/blog/lasso-the-office/).
+:::
+
+### Parte 1: Los datos
+
+
+Usamos el conjunto `theoffice` del paquete `schrute`: **cada fila es una línea de diálogo** de la serie, con su temporada, episodio, personaje y la calificación del episodio en [IMDB](https://www.imdb.com/). Queremos **predecir la calificación** del episodio; los predictores no vienen dados, los vamos a **construir** a partir de los diálogos (esto se llama *feature engineering*, y en la práctica es donde se gana o se pierde un modelo):
+
+-   Cantidad de líneas que dice cada personaje principal en el episodio.
+-   Qué guionistas/directores participaron del episodio (sin diferenciar el rol).
+
+```{r}
+#| code-fold: false
+office_info <- theoffice |>
+    select(
+        season, episode_name, director, writer,
+        character, text, imdb_rating
+    )
+
+glimpse(office_info)
+```
+
+**Líneas por personaje**: contamos las líneas de cada personaje por episodio, nos quedamos con los personajes que tienen al menos 800 líneas en toda la serie (los principales) y pasamos a una fila por episodio:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+characters <- office_info |>
+    count(episode_name, character) |> # líneas por episodio de cada personaje
+    add_count(character, wt = n, name = "character_count") |> # líneas en toda la serie
+    filter(character_count > 800) |> # sólo los personajes principales
+    select(-character_count) |>
+    pivot_wider(
+        names_from = character,
+        values_from = n,
+        values_fill = list(n = 0) # 0 si el personaje no habló en el episodio
+    )
+
+characters
+```
+
+**Creadores del episodio**: separamos los múltiples guionistas (vienen pegados con `;`), agrupamos a los que participaron en 10 episodios o menos como `Guest`, y armamos una columna indicadora por creador:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+creators <- office_info |>
+    distinct(episode_name, director, writer) |>
+    pivot_longer(director:writer, names_to = "role", values_to = "person") |>
+    separate_rows(person, sep = ";") |>
+    add_count(person) |>
+    mutate(person = if_else(n <= 10, "Guest", person)) |>
+    distinct(episode_name, person) |>
+    mutate(person_value = 1) |>
+    pivot_wider(
+        names_from = person,
+        values_from = person_value,
+        values_fill = list(person_value = 0)
+    )
+
+creators
+```
+
+**Conjunto final**: una fila por episodio, uniendo la calificación con los dos bloques de predictores:
+
+```{r}
+#| code-fold: false
+office <- office_info |>
+    distinct(season, episode_name, imdb_rating) |>
+    inner_join(characters, by = "episode_name") |>
+    inner_join(creators, by = "episode_name") |>
+    mutate(season = as.factor(season))
+
+dim(office)
+```
+
+Quedamos con `r nrow(office)` episodios y `r ncol(office) - 2` predictores: muchos predictores para pocos datos, varios de ellos indicadoras ralas y correlacionadas entre sí. Es justo la situación donde MCO anda mal y la regularización ayuda.
+
+### Parte 2: Explorar los datos
+
+1.  Explore la relación entre la temporada y la calificación con boxplots. ¿Hay temporadas mejores que otras?
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+office |>
+    ggplot(aes(x = season, y = imdb_rating, fill = season)) +
+    geom_boxplot(show.legend = FALSE) +
+    labs(x = "Temporada", y = "Calificación IMDB")
+```
+
+Las primeras temporadas (2 a 5) son las mejor calificadas y hay una caída clara al final (la 8 es la peor; coincide con la salida de Steve Carell, que interpreta a Michael). La temporada parece un predictor relevante, por eso la conservamos como factor.
+
+### Parte 3: Partición train/test con `rsample`
+
+📖 [TMwR cap. 5 — Spending our data](https://www.tmwr.org/splitting)
+
+1.  Particione los datos: 3/4 para entrenamiento, 1/4 para testeo, con `initial_split()`.
+2.  Use `strata = season`. ¿Qué garantiza estratificar acá?
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+set.seed(1234)
+office_split <- initial_split(office, prop = 3 / 4, strata = season)
+office_train <- training(office_split)
+office_test <- testing(office_split)
+
+office_split
+```
+
+Estratificar por temporada garantiza que todas las temporadas estén representadas proporcionalmente en train y test. Sin estratificar, una partición desafortunada podría dejar casi toda una temporada (con su nivel de calidad propio) en el test. Fijamos la semilla para que la partición sea reproducible.
+
+### Parte 4: Receta y workflow
+
+📖 [TMwR cap. 8 — Feature engineering with recipes](https://www.tmwr.org/recipes)
+
+1.  Defina la receta: `imdb_rating ~ .` sobre los datos de **entrenamiento**.
+2.  Asigne a `episode_name` el rol de `"ID"` con `update_role()`. ¿Por qué no eliminarla directamente?
+3.  Genere dummies para `season` y normalice todos los predictores numéricos. ¿Por qué es **imprescindible** normalizar acá?
+
+```{r}
+#| code-fold: false
+office_rec <- recipe(imdb_rating ~ ., data = office_train) |>
+    update_role(episode_name, new_role = "ID") |>
+    step_dummy(season) |>
+    step_zv(all_predictors()) |>
+    step_normalize(all_numeric_predictors())
+
+office_rec
+```
+
+-   El rol `"ID"` saca a `episode_name` del modelo pero **la mantiene en los datos**: nos permite identificar los episodios en las predicciones sin usarla como predictora.
+-   `step_zv()` elimina predictores de varianza cero: con tantas indicadoras ralas, alguna puede quedar constante dentro de una remuestra y una columna constante no se puede normalizar.
+
+::: {.callout-important}
+## La escala importa: normalizar antes de regularizar
+
+La penalidad $\lambda \sum \beta_j^2$ (o $\lambda \sum |\beta_j|$) trata a **todos los coeficientes por igual**, pero el tamaño de un coeficiente depende de la escala de su predictor: si una variable se mide en miles, su coeficiente es chico y casi no paga penalidad. A diferencia de MCO, que es invariante a la escala, ridge y lasso **no lo son**: hay que llevar todos los predictores a media 0 y desvío 1 antes de penalizar. `glmnet` estandariza internamente por defecto, pero hacerlo explícito en la receta documenta la decisión y no depende del motor.
+:::
+
+Empaquetamos la receta con la especificación del modelo en un **workflow**, como siempre:
+
+```{r}
+#| eval: false
+#| code-fold: false
+mi_workflow <- workflow() |>
+    add_recipe(office_rec) |> # el pre-procesamiento
+    add_model(mi_spec) # la especificación de parsnip
+
+mi_modelo <- mi_workflow |>
+    fit(office_train)
+```
+
+### Parte 5: Ridge y lasso con `glmnet`
+
+📖 [ISLR cap. 6, secciones 6.2.1 (ridge) y 6.2.2 (lasso)](https://www.statlearning.com/)
+
+En `parsnip` los dos modelos son el mismo tipo, `linear_reg()`, con el motor `glmnet` y dos argumentos:
+
+-   `penalty`: el $\lambda$.
+-   `mixture`: el tipo de penalidad. `mixture = 0` es **ridge**, `mixture = 1` es **lasso** (valores intermedios dan *elastic net*, una mezcla de ambas).
+
+La implementación de `glmnet` en `parsnip` tiene ciertas peculiaridades documentadas en [glmnet-details](https://parsnip.tidymodels.org/reference/glmnet-details.html). La principal: `glmnet` ajusta internamente **todo el camino de regularización** (el modelo para una grilla de $\lambda$) de una sola vez, y eso lo hace baratísimo de tunear.
+
+1.  Especifique y ajuste un modelo ridge con $\lambda$ fijo en 0.1, y grafique el camino de regularización con `autoplot()`.
+2.  Repita con lasso. ¿Qué diferencia estructural se ve entre los dos caminos?
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+ridge_spec <- linear_reg(penalty = 0.1, mixture = 0) |>
+    set_engine("glmnet")
+
+ridge_fit <- workflow() |>
+    add_recipe(office_rec) |>
+    add_model(ridge_spec) |>
+    fit(office_train)
+
+ridge_fit |>
+    extract_fit_parsnip() |>
+    autoplot() +
+    labs(title = "Ridge: camino de regularización")
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+lasso_spec <- linear_reg(penalty = 0.1, mixture = 1) |>
+    set_engine("glmnet")
+
+lasso_fit <- workflow() |>
+    add_recipe(office_rec) |>
+    add_model(lasso_spec) |>
+    fit(office_train)
+
+lasso_fit |>
+    extract_fit_parsnip() |>
+    autoplot() +
+    labs(title = "Lasso: camino de regularización")
+```
+
+Los dos caminos encogen los coeficientes al crecer $\lambda$, pero con una diferencia estructural: en **ridge** los coeficientes se acercan a cero sin llegar nunca (a la derecha del gráfico todos siguen "vivos"), mientras que en **lasso** van muriendo **exactamente en cero** uno a uno; el número de variables del modelo baja con $\lambda$. Podemos ver los coeficientes para cualquier $\lambda$ del camino con `tidy()`:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+lasso_fit |>
+    extract_fit_parsnip() |>
+    tidy(penalty = 0.1) |>
+    arrange(desc(abs(estimate)))
+```
+
+Ya con $\lambda = 0.1$ la gran mayoría de los coeficientes del lasso son exactamente cero. ¿Es 0.1 un buen valor? No tenemos idea — y acá entra el remuestreo.
+
+### Parte 6: Elegir $\lambda$ con validación cruzada
+
+📖 [TMwR cap. 12 — Model tuning](https://www.tmwr.org/tuning) y [cap. 13 — Grid search](https://www.tmwr.org/grid-search)
+
+$\lambda$ es un hiperparámetro: elegirlo mirando el test sería trampa (el test se usa una sola vez, al final). Para tunearlo con `tune_grid()` necesitamos tres cosas:
+
+-   Un `workflow` con el argumento a tunear marcado con `tune()`.
+-   Un objeto de remuestreo de `rsample` (acá `vfold_cv()`, en la Parte 7 `bootstraps()`).
+-   Una grilla con los valores candidatos.
+
+1.  Especifique el lasso con `penalty = tune()` y arme el workflow.
+2.  Genere 5 particiones de validación cruzada y una grilla regular de 50 valores de $\lambda$ con `grid_regular(penalty(...))`.
+3.  Ajuste con `tune_grid()` y grafique el perfil RMSE contra $\lambda$.
+4.  Seleccione el mejor $\lambda$, finalice el workflow y evalúe en el test con `last_fit()`.
+
+```{r}
+#| code-fold: false
+tune_spec <- linear_reg(penalty = tune(), mixture = 1) |>
+    set_engine("glmnet")
+
+lasso_wf <- workflow() |>
+    add_recipe(office_rec) |>
+    add_model(tune_spec)
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# 5 particiones (pocas, porque son pocos datos: ~100 episodios en train)
+set.seed(1234)
+office_cv <- vfold_cv(office_train, v = 5)
+
+# 50 valores de lambda entre 10^-5 y 10^0 = 1
+lambda_grid <- grid_regular(penalty(range = c(-5, 0)), levels = 50)
+
+# 50 candidatos x 5 particiones = 250 evaluaciones (glmnet las hace volando)
+lasso_cv_tune <- tune_grid(
+    lasso_wf,
+    resamples = office_cv,
+    grid = lambda_grid
+)
+
+lasso_cv_tune |>
+    collect_metrics() |>
+    ggplot(aes(x = penalty, y = mean, color = .metric)) +
+    geom_errorbar(aes(ymin = mean - std_err, ymax = mean + std_err), alpha = 0.5) +
+    geom_line(linewidth = 1.2) +
+    facet_wrap(~.metric, scales = "free", nrow = 2) +
+    scale_x_log10() +
+    theme(legend.position = "none") +
+    labs(x = expression(lambda), y = "Estimación por CV")
+```
+
+::: {.callout-note}
+## La grilla de `penalty()` está en escala log10
+
+`penalty(range = c(-5, 0))` genera valores entre $10^{-5}$ y $10^0$: la escala logarítmica es la natural para $\lambda$ (importan los órdenes de magnitud, no los valores absolutos). Si querés la grilla en la escala original: `penalty(range = c(0.0001, 1), trans = NULL)`. Y `autoplot(lasso_cv_tune)` hace el gráfico del perfil por vos.
+:::
+
+El perfil tiene la forma típica: para $\lambda$ chico el modelo es casi MCO (sobreajusta, RMSE alto), para $\lambda$ grande está sobre-penalizado (se pierde señal), y el mínimo queda en el medio. Seleccionamos y finalizamos:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+lowest_rmse <- lasso_cv_tune |>
+    select_best(metric = "rmse")
+
+lowest_rmse
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+final_lasso <- finalize_workflow(lasso_wf, lowest_rmse)
+
+# last_fit ajusta con TODO el train y evalúa (una única vez) en el test
+lasso_test <- last_fit(final_lasso, office_split)
+
+lasso_test |>
+    collect_metrics()
+```
+
+::: {.callout-note}
+## Alternativa: la regla de un desvío estándar
+
+`select_best()` toma el $\lambda$ de menor RMSE, pero los perfiles de CV suelen ser chatos cerca del mínimo. La regla "1-SE" elige el modelo **más simple** (acá: el $\lambda$ más grande, con menos variables) cuyo error esté a menos de un desvío estándar del mínimo:
+
+```{r}
+#| code-fold: false
+lasso_cv_tune |>
+    select_by_one_std_err(desc(penalty), metric = "rmse")
+```
+
+Para lasso es una elección muy usada: casi el mismo error con bastantes menos variables.
+:::
+
+### Parte 7: Elegir $\lambda$ con bootstrap
+
+📖 [TMwR cap. 10 — Resampling for evaluating performance](https://www.tmwr.org/resampling)
+
+Acá volvemos a la Sección 0: `bootstraps()` genera remuestras que son exactamente lo que hicimos a mano en 0.2, una MAS con reposición de las filas del train, del mismo tamaño que el train. La diferencia es el uso: para cada remuestra, el modelo se ajusta con las observaciones sorteadas y se **evalúa con las que quedaron afuera** (cada fila tiene probabilidad $\approx 1/3$ de no ser sorteada; son las observaciones *out-of-bag*).
+
+1.  Genere 25 remuestras bootstrap del train, estratificadas por temporada.
+2.  Tunee el mismo workflow sobre esas remuestras, con la misma grilla.
+3.  Compare el perfil y el $\lambda$ seleccionado con los de validación cruzada.
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+set.seed(1234)
+office_boot <- bootstraps(office_train, strata = season, times = 25)
+
+office_boot
+```
+
+Cada `split` reporta el tamaño del análisis (siempre igual al train: la remuestra tiene el mismo $n$) y el de evaluación (las out-of-bag, distinto en cada remuestra, alrededor de un tercio).
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+lasso_boot_tune <- tune_grid(
+    lasso_wf,
+    resamples = office_boot,
+    grid = lambda_grid
+)
+
+# Comparamos los dos perfiles de RMSE
+bind_rows(
+    cv = collect_metrics(lasso_cv_tune),
+    bootstrap = collect_metrics(lasso_boot_tune),
+    .id = "remuestreo"
+) |>
+    filter(.metric == "rmse") |>
+    ggplot(aes(x = penalty, y = mean, color = remuestreo)) +
+    geom_line(linewidth = 1.2) +
+    scale_x_log10() +
+    labs(
+        x = expression(lambda), y = "RMSE estimado",
+        color = "Método"
+    )
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+bind_rows(
+    cv = select_best(lasso_cv_tune, metric = "rmse"),
+    bootstrap = select_best(lasso_boot_tune, metric = "rmse"),
+    .id = "remuestreo"
+)
+```
+
+Los dos métodos llegan a lo mismo: el perfil tiene la misma forma y el $\lambda$ elegido es del mismo orden. El perfil bootstrap es más suave (25 remuestras contra 5 particiones promedian mejor) y sus estimaciones de error tienden a ser levemente pesimistas: cada modelo se entrena con una remuestra que contiene en promedio sólo el 63% de las observaciones distintas del train. Para tunear, donde importa la forma del perfil y no su nivel, ambos funcionan bien.
+
+### Parte 8: ¿Qué variables quedaron? Los coeficientes del lasso
+
+Una gracia del lasso es que el modelo final es **interpretable**: pocas variables con coeficientes explícitos. Como normalizamos los predictores, el valor absoluto de cada coeficiente es comparable entre variables y funciona como medida de **importancia**.
+
+1.  Ajuste el workflow finalizado sobre el train y extraiga los coeficientes con `tidy()`.
+2.  ¿Cuántos coeficientes quedaron exactamente en cero?
+3.  Grafique los coeficientes no nulos ordenados por magnitud, coloreando por signo. ¿Qué personajes y creadores suben la calificación?
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+lasso_coefs <- lasso_test |>
+    extract_workflow() |>
+    extract_fit_parsnip() |>
+    tidy() |>
+    filter(term != "(Intercept)")
+
+# ¿Cuántas variables sobrevivieron?
+lasso_coefs |>
+    count(sobrevive = estimate != 0)
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+lasso_coefs |>
+    filter(estimate != 0) |>
+    mutate(signo = if_else(estimate > 0, "Positivo", "Negativo")) |>
+    ggplot(aes(
+        x = abs(estimate),
+        y = reorder(term, abs(estimate)),
+        fill = signo
+    )) +
+    geom_col() +
+    scale_x_continuous(expand = c(0, 0)) +
+    labs(
+        x = expression("|" * hat(beta) * "|"),
+        y = NULL,
+        fill = "Signo del coeficiente"
+    )
+```
+
+El lasso anuló la mayoría de los coeficientes y dejó un modelo corto y legible: Michael y los guionistas históricos de la serie (como Greg Daniels) empujan la calificación hacia arriba, y las dummies de las últimas temporadas hacia abajo, consistente con la exploración de la Parte 2.
+
+## ¡Tu turno!
+
+Ahora les toca a ustedes, con el ejercicio 9 (modificado) del capítulo 6 del ISLR: predecir el **número de aplicaciones recibidas** (`Apps`) usando las demás variables del conjunto `College` del paquete `ISLR2` (777 universidades de Estados Unidos). La idea es repetir el flujo completo de la parte principal (los objetos `office_*` quedan como referencia de sintaxis) y comparar MCO contra los modelos regularizados y KNN.
+
+```{r}
+#| code-fold: false
+data(College, package = "ISLR2")
+
+glimpse(College)
+```
+
+### Ejercicio 1
+
+Particioná los datos en entrenamiento (3/4) y testeo (1/4). Nombralos `college_train` y `college_test`, y fijá una semilla para que sea reproducible.
+
+```{r}
+# Escribí tu solución acá
+
+```
+
+### Ejercicio 2
+
+Ajustá un modelo lineal por mínimos cuadrados usando `parsnip`. Reportá el RMSE en entrenamiento y en testeo usando `augment()`. ¿Cuál de los dos errores es más creíble como medida de performance futura? Alternativamente, especificá y ajustá el mismo modelo usando un `workflow`.
+
+```{r}
+# Escribí tu solución acá
+
+```
+
+### Ejercicio 3
+
+Ajustá un modelo lineal utilizando **ridge**: especificalo con `parsnip`, motor `glmnet`, con `mixture = 0` y la penalidad fija en 0. Mostrá los coeficientes con `tidy()` y reportá el RMSE de entrenamiento y testeo con `augment()`. ¿Cómo se comparan los errores con los de MCO?
+
+```{r}
+# Escribí tu solución acá
+
+```
+
+### Ejercicio 4
+
+Aunque lo ajustamos con $\lambda = 0$, `glmnet` calculó **todo el camino de regularización** (Parte 5). Usando `autoplot()` sobre el ajuste anterior: ¿entre qué valores es razonable buscar $\lambda$ para estos datos? Mostrá los coeficientes para un $\lambda$ grande (por ejemplo 1000) con `tidy(penalty = 1000)` y comparalos con los de $\lambda = 0$.
+
+```{r}
+# Escribí tu solución acá
+
+```
+
+### Ejercicio 5
+
+Definí la receta `college_recipe` para los modelos regularizados: `Apps ~ .` sobre el entrenamiento, con dummies para todos los predictores nominales (`step_dummy(all_nominal_predictors())`) y todos los predictores normalizados. ¿Por qué la normalización acá no es opcional?
+
+```{r}
+# Escribí tu solución acá
+
+```
+
+### Ejercicio 6
+
+Ahora sí: ajustá **ridge** con la receta del Ejercicio 5, eligiendo $\lambda$ con validación cruzada de 5 particiones y una grilla regular de 50 valores. Usá la información del `autoplot()` del Ejercicio 4 para definir el rango de la grilla (por ejemplo `penalty(range = c(-5, 3))`). Reportá el RMSE en el conjunto de testeo con `last_fit()`.
+
+```{r}
+# Escribí tu solución acá
+
+```
+
+### Ejercicio 7
+
+Repetí el ejercicio anterior con **lasso**. Además del RMSE de testeo, reportá cuántos coeficientes quedaron distintos de cero. ¿El lasso simplificó el modelo?
+
+```{r}
+# Escribí tu solución acá
+
+```
+
+### Ejercicio 8
+
+Ajustá un modelo de **vecinos más cercanos**, eligiendo $k$ con validación cruzada. Usá la misma receta (KNN también necesita los predictores normalizados) y una grilla de $k$ entre 1 y 50. Reportá el RMSE de testeo.
+
+```{r}
+# Escribí tu solución acá
+
+```
+
+### Ejercicio 9
+
+Armá una tabla con el RMSE de testeo de los cuatro modelos (MCO, ridge, lasso, KNN) y comentá: ¿con cuánta precisión podemos predecir el número de aplicaciones? ¿Hay un modelo claramente mejor? ¿La diferencia entre los modelos lineales es grande?
+
+```{r}
+# Escribí tu solución acá
+
+```
+
+### Ejercicio 10
+
+Para cerrar, volvemos al bootstrap de la Sección 0. La correlación muestral entre `Outstate` (matrícula para estudiantes de otros estados) y `Grad.Rate` (tasa de graduación) en `College` es positiva. Construí un intervalo de confianza percentil al 95% para esa correlación usando `boot()` con 5000 réplicas, y graficá la distribución bootstrap. ¿El intervalo es simétrico alrededor de la estimación puntual?
+
+```{r}
+# Escribí tu solución acá
+
+```
