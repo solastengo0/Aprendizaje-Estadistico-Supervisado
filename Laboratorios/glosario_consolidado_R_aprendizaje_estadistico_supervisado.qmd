@@ -1,0 +1,966 @@
+---
+title: "Glosario consolidado de R para Aprendizaje Estadístico Supervisado"
+subtitle: "Regresión, clasificación y regularización"
+author: "Material de estudio"
+lang: es
+date: "2026-10-25"
+format:
+  pdf:
+    documentclass: scrreprt
+    toc: true
+    toc-depth: 3
+    number-sections: true
+    colorlinks: true
+    geometry:
+      - margin=2.2cm
+    mainfont: "Latin Modern Roman"
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+# Cómo usar esta guía
+
+Este documento consolida los tres laboratorios disponibles:
+
+- **Regresión:** `lab_regresion-teacher.qmd`.
+- **Clasificación:** `lab_clasificacion-student.qmd`.
+- **Regularización:** `lab_regularizacion-student.qmd`.
+
+El objetivo es explicar los paquetes y las funciones que aparecen en esos archivos, agrupar las que cumplen tareas parecidas y mostrar cómo se conectan con el análisis estadístico. Los ejemplos de código están tomados de los laboratorios, con fragmentos breves para que se puedan reconocer.
+
+**Alcance:** el glosario se construyó a partir de esos tres QMD. No implica que contenga todas las funciones existentes en R o en cada paquete. Algunas funciones aparecen en ejercicios propuestos y no necesariamente en las partes resueltas.
+
+# 1. Mapa general de los laboratorios
+
+| Laboratorio | Pregunta principal | Flujo de trabajo | Funciones representativas |
+|---|---|---|---|
+| Regresión | ¿Cómo se relaciona una respuesta numérica con una o más variables? | Explorar, ajustar regresión lineal, hacer inferencia sobre coeficientes, diagnosticar residuos, comparar modelos y predecir | `lm()`, `summary()`, `anova()`, `confint()`, `predict()`, `broom::tidy()`, `glance()`, `augment()` |
+| Clasificación | ¿Cómo predecir una clase, por ejemplo impago o alto consumo? | Explorar clases, ajustar logística/LDA/KNN, separar train/test, elegir hiperparámetros y evaluar predicciones | `glm()`, `MASS::lda()`, `initial_split()`, `recipe()`, `tune_grid()`, `conf_mat()`, `roc_auc()` |
+| Regularización | ¿Cómo mejorar la predicción y controlar la complejidad del modelo? | Bootstrap, train/test, receta, ridge/lasso, validación cruzada, selección de penalidad y evaluación | `boot()`, `boot.ci()`, `linear_reg()`, `penalty()`, `tune_grid()`, `select_best()`, `last_fit()` |
+
+## El flujo común
+
+1. **Cargar y entender los datos:** `read_csv()`, `data()`, `glimpse()`, `summary()`.
+2. **Explorar:** tablas, resúmenes y gráficos con `count()`, `group_by()`, `summarise()` y `ggplot()`.
+3. **Separar datos cuando corresponde:** `initial_split()`, `training()`, `testing()`.
+4. **Especificar y ajustar un modelo:** `lm()`, `glm()`, `linear_reg()`, `logistic_reg()`, `discrim_linear()` o `nearest_neighbor()`.
+5. **Preprocesar cuando corresponde:** `recipe()`, `step_dummy()`, `step_normalize()`, `step_zv()`.
+6. **Evaluar o interpretar:** `summary()`, `tidy()`, `glance()`, `augment()`, métricas de `yardstick`.
+7. **Comparar o seleccionar:** `anova()`, validación cruzada, `tune_grid()` y funciones de selección.
+8. **Predecir:** `predict()` o `augment(new_data = ...)`, según el flujo usado.
+
+# 2. Paquetes: qué aporta cada uno
+
+## R base y `stats`
+
+R base incluye las operaciones generales del lenguaje: asignación, vectores, matrices, listas, `data.frame`, indexación, operaciones aritméticas y lógicas. El paquete `stats`, que se instala junto con R, aporta muchas herramientas estadísticas: `lm()`, `glm()`, `predict()`, `median()`, `mean()`, `quantile()`, `var()`, `sd()`, `sample()` y `set.seed()`, entre otras.
+
+En el laboratorio de regresión se usa el enfoque clásico de R directamente, por ejemplo con `lm()`. En clasificación aparece `glm()` para regresión logística. En regularización se usa R base para simular muestras bootstrap y calcular estadísticos.
+
+## `tidyverse`
+
+Es una **colección de paquetes**, no una única función. En estos laboratorios son especialmente importantes:
+
+- **`dplyr`:** seleccionar, filtrar, crear variables, agrupar y resumir.
+- **`tidyr`:** pasar datos entre formato ancho y largo, separar o unir columnas.
+- **`readr`:** leer archivos, por ejemplo `read_csv()`.
+- **`ggplot2`:** crear gráficos mediante capas.
+- **`tibble`:** formato moderno de tablas; aparece indirectamente en el ecosistema.
+- **`purrr`:** herramientas funcionales; no es el foco central de estos tres laboratorios.
+
+El operador `|>` es el pipe nativo de R: pasa el resultado de la expresión de la izquierda como primer argumento de la llamada siguiente. En los QMD también puede aparecer `%>%`, el pipe de `magrittr`, que se usa de forma equivalente en estos ejemplos.
+
+## `tidymodels`
+
+Es una colección de paquetes que organiza un flujo de modelado consistente:
+
+| Componente | Función principal | Ejemplos del laboratorio |
+|---|---|---|
+| `parsnip` | Especificar modelos con una interfaz común | `linear_reg()`, `logistic_reg()`, `nearest_neighbor()`, `set_engine()` |
+| `rsample` | Particionar y remuestrear datos | `initial_split()`, `training()`, `testing()`, `vfold_cv()`, `bootstraps()` |
+| `recipes` | Definir el preprocesamiento | `recipe()`, `step_dummy()`, `step_normalize()`, `step_zv()` |
+| `workflows` | Empaquetar receta y modelo | `workflow()`, `add_recipe()`, `add_model()` |
+| `tune` | Buscar hiperparámetros | `tune()`, `tune_grid()`, `grid_regular()`, `select_best()` |
+| `yardstick` | Calcular métricas de desempeño | `rmse()`, `conf_mat()`, `roc_auc()`, `roc_curve()` |
+| `broom` | Convertir resultados de modelos en tablas | `tidy()`, `glance()`, `augment()` |
+
+## Otros paquetes usados
+
+- **`GGally`:** `ggpairs()` construye una matriz de gráficos para explorar relaciones entre variables.
+- **`broom`:** convierte resultados de modelos en tablas con una estructura más fácil de manipular.
+- **`dotwhisker`:** `dwplot()` representa estimaciones de coeficientes con intervalos.
+- **`patchwork`:** permite combinar gráficos de `ggplot2`, por ejemplo `g1 + g2 + g3`.
+- **`ISLR2`:** contiene conjuntos de datos usados en los laboratorios, como `Default`, `Auto` y `College`.
+- **`discrim`:** integra métodos de análisis discriminante, como LDA y QDA, con `parsnip`.
+- **`MASS`:** en el laboratorio de clasificación se usa `MASS::lda()` para análisis discriminante lineal.
+- **`boot`:** proporciona herramientas para bootstrap, como `boot()` y `boot.ci()`.
+- **`schrute`:** aporta los datos de *The Office* usados en el laboratorio de regularización.
+- **`webexercises`:** aparece entre los paquetes cargados en el laboratorio de regresión para ejercicios interactivos.
+
+## Instalar y cargar paquetes
+
+La instalación se hace una vez por entorno; `library()` se ejecuta en cada sesión en la que se necesiten.
+
+```{r}
+# Instalar solo si aún no están disponibles:
+# install.packages(c("tidyverse", "tidymodels", "broom",
+#                    "GGally", "dotwhisker", "patchwork",
+#                    "ISLR2", "discrim", "boot", "schrute"))
+
+library(tidyverse)
+library(tidymodels)
+library(broom)
+library(GGally)
+library(dotwhisker)
+library(patchwork)
+```
+
+No hace falta ejecutar este bloque si el objetivo es solamente renderizar la guía. Para correr los ejemplos de los laboratorios, además se necesitan los paquetes y datos indicados en cada QMD.
+
+# 3. R base y `stats`: funciones generales y estadísticas
+
+## 3.1 Crear objetos y estructuras
+
+| Función u operador | Para qué sirve | Ejemplo |
+|---|---|---|
+| `<-` | Asigna un resultado a un objeto | `modelo <- lm(y ~ x, data = datos)` |
+| `c()` | Combina valores en un vector | `c(1000, 2000)` |
+| `list()` | Crea una lista de objetos | `list(modelo = ajuste, datos = datos)` |
+| `data.frame()` | Construye una tabla a partir de columnas | `data.frame(balance = c(1000, 2000))` |
+| `as.numeric()` | Convierte a tipo numérico cuando es posible | `as.numeric(default == "Yes")` |
+| `as.factor()` / `factor()` | Representa una variable como categórica | `factor(cylinders)` |
+| `ifelse()` | Devuelve valores según una condición | `ifelse(prob > 0.5, "Yes", "No")` |
+| `set.seed()` | Fija la semilla para reproducir sorteos | `set.seed(1234)` |
+| `round()` | Redondea valores | `round(probabilidades, 3)` |
+| `names()` / `colnames()` | Consulta o asigna nombres de columnas | `names(datos)` |
+| `rownames()` | Consulta o asigna nombres de filas | `rownames(tabla)` |
+| `dim()`, `nrow()`, `ncol()` | Devuelve dimensiones, filas o columnas | `dim(datos)` |
+| `str()` | Muestra la estructura interna de un objeto | `str(pred_lda, max.level = 1)` |
+
+## 3.2 Explorar y resumir datos
+
+| Función | Para qué sirve | Ejemplo |
+|---|---|---|
+| `head(x)` | Muestra las primeras filas o elementos | `head(datos)` |
+| `summary(x)` | Resume variables u objetos; para modelos muestra resultados estadísticos | `summary(m_bal)` |
+| `mean(x)` | Calcula la media | `mean(balance)` |
+| `median(x)` | Calcula la mediana | `median(mpg)` |
+| `var(x)` | Calcula la varianza muestral | `var(x)` |
+| `sd(x)` | Calcula el desvío estándar muestral | `sd(x)` |
+| `quantile(x, probs)` | Calcula cuantiles | `quantile(x, c(0.025, 0.975))` |
+| `sum(x)` | Suma valores; también se usa con condiciones lógicas | `sum(diag(conf))` |
+| `diag(x)` | Extrae la diagonal de una matriz; en una matriz de confusión da los aciertos por clase | `diag(conf)` |
+| `table(x, y)` | Construye tablas de frecuencias o contingencia | `table(Predicho = clase_predicha, Observado = clase_real)` |
+| `sample()` | Extrae una muestra aleatoria | `sample(datos, replace = TRUE)` |
+| `replicate(B, expr)` | Repite una expresión muchas veces | `replicate(1000, estadistico())` |
+| `cor(x, y)` | Calcula la correlación entre dos variables numéricas | `cor(College$Outstate, College$Grad.Rate)` |
+
+## 3.3 Ajustar modelos e inferir
+
+### `lm()`: regresión lineal por mínimos cuadrados
+
+Ajusta un modelo lineal para una respuesta numérica. La fórmula se escribe `respuesta ~ predictor`; para varios predictores se usa `respuesta ~ x1 + x2`.
+
+```{r}
+# Ejemplo de la lógica usada en el laboratorio:
+# m <- lm(rank ~ research + student + diversity, data = nrc)
+```
+
+Argumentos importantes:
+
+- `formula`: define respuesta y predictores.
+- `data`: tabla que contiene las variables.
+- `lm()` estima los coeficientes por mínimos cuadrados ordinarios (MCO).
+
+### `glm()`: modelos lineales generalizados
+
+En el laboratorio de clasificación se usa para regresión logística. Con `family = binomial`, modela una respuesta binaria.
+
+```{r}
+# Código del laboratorio de clasificación:
+# m_bal <- glm(default ~ balance, data = Default, family = binomial)
+```
+
+### `summary()`, `coef()` y `confint()`
+
+- `summary(modelo)`: muestra estimaciones, errores estándar, estadísticos de prueba y medidas de ajuste según el modelo.
+- `coef(modelo)`: extrae los coeficientes estimados.
+- `confint(modelo)`: calcula intervalos de confianza para parámetros del modelo, según el método disponible.
+
+```{r}
+# summary(m)
+# coef(m)
+# confint(m)
+```
+
+### `anova()`: comparar modelos o analizar términos
+
+En el laboratorio de regresión aparece para contrastar modelos anidados o evaluar la contribución de términos. La interpretación concreta depende de los modelos y del tipo de prueba.
+
+```{r}
+# anova(modelo_reducido, modelo_completo)
+```
+
+### `predict()`: predicciones
+
+Calcula predicciones a partir de un modelo ajustado. En `glm()` con `family = binomial`, `type = "response"` devuelve probabilidades; sin ese argumento se devuelve la escala del predictor lineal.
+
+```{r}
+# Código del laboratorio de clasificación:
+# predict(m_bal,
+#         newdata = data.frame(balance = c(1000, 2000)),
+#         type = "response") |> round(3)
+```
+
+### `fitted()`, `rstudent()` y `hat()`
+
+Se usan en el diagnóstico de regresión:
+
+- `fitted(modelo)`: valores ajustados para las observaciones usadas al entrenar.
+- `rstudent(modelo)`: residuos studentizados externos.
+- `hat(modelo)`: valores de leverage, relacionados con la influencia potencial de cada observación en su propio valor ajustado.
+
+No conviene juzgar un modelo por una única observación o una única medida de diagnóstico.
+
+### `AIC()`, `all.equal()` y `with()`
+
+- `AIC(modelo)`: criterio de información usado para comparar modelos ajustados sobre datos comparables; menor AIC indica mejor compromiso relativo entre ajuste y complejidad.
+- `all.equal(x, y)`: comprueba si dos objetos son iguales permitiendo ciertas tolerancias numéricas.
+- `with(datos, expresión)`: evalúa una expresión usando columnas de una tabla como nombres disponibles, sin escribir `datos$columna` en cada caso.
+
+## 3.4 Funciones auxiliares de base R
+
+| Función | Uso en los laboratorios |
+|---|---|
+| `file.exists()` | Comprueba si existe un archivo local antes de descargarlo |
+| `download.file()` | Descarga un archivo desde una dirección web |
+| `install.packages()` | Instala paquetes |
+| `library()` | Carga un paquete en la sesión |
+| `cut_number()` | No es de base R: pertenece a `ggplot2` y divide una variable numérica en grupos con cantidades similares de observaciones |
+| `subset()` | Selecciona filas/columnas de un objeto usando condiciones; en los laboratorios también se puede expresar con `filter()` |
+| `rbind()` / `cbind()` | Une objetos por filas o columnas, respectivamente |
+| `expression()` | Construye expresiones que pueden usarse, por ejemplo, como etiquetas matemáticas de gráficos |
+| `I()` | En fórmulas puede proteger una expresión para que se interprete como tal y no como operador de fórmula |
+| `abs()` | Valor absoluto; en regularización se usa para ordenar coeficientes por magnitud |
+| `sqrt()` | Raíz cuadrada; aparece, por ejemplo, como referencia para elegir valores candidatos de \(k\) |
+| `reorder()` | Reordena niveles de un factor según otra variable; se usa para ordenar coeficientes en un gráfico |
+| `unname()` | Quita nombres de un vector u objeto |
+| `all.equal()` | Compara objetos con tolerancia numérica |
+
+# 4. `dplyr`: transformar tablas
+
+Las funciones de `dplyr` reciben una tabla y devuelven otra tabla. Son centrales para preparar variables y resumir datos.
+
+## 4.1 Seleccionar, filtrar y ordenar
+
+| Función | Qué hace | Ejemplo |
+|---|---|---|
+| `select()` | Elige columnas | `select(origin, cylinders, alto_consumo)` |
+| `select(-x)` | Excluye columnas | `select(-mpg, -name)` |
+| `filter()` | Conserva filas que cumplen condiciones | `filter(.pred < 20 & rank > 40)` |
+| `arrange()` | Ordena filas por una o más variables | `arrange(desc(abs(estimate)))` |
+| `desc()` | Orden descendente dentro de `arrange()` | `arrange(desc(estimate))` |
+| `distinct()` | Conserva combinaciones distintas | `distinct(season)` |
+| `slice()` | Selecciona filas por posición | `slice(1:5)` |
+| `rename()` | Cambia nombres de columnas | `rename(respuesta = rank)` |
+
+En condiciones lógicas:
+
+- `&` significa “y”.
+- `|` significa “o”.
+- `!` niega una condición.
+- `==` compara igualdad; `!=` significa distinto.
+- `<`, `>`, `<=`, `>=` comparan magnitudes.
+
+## 4.2 Crear y resumir variables
+
+| Función | Qué hace | Ejemplo |
+|---|---|---|
+| `mutate()` | Crea o modifica columnas | `mutate(prop = n / sum(n))` |
+| `transmute()` | Crea columnas y conserva solo las creadas | `transmute(datos, nueva = x / 100)` |
+| `if_else()` | Crea valores condicionales con tipos consistentes | `if_else(mpg > median(mpg), 1, 0)` |
+| `group_by()` | Define grupos para operaciones posteriores | `group_by(student)` |
+| `summarise()` | Resume cada grupo en una fila | `summarise(tasa = mean(default == "Yes"))` |
+| `count()` | Cuenta observaciones por combinación de variables | `count(default)` |
+| `add_count()` | Agrega una columna con el conteo del grupo sin colapsar las filas | `add_count(season)` |
+| `across()` | Aplica una función a varias columnas dentro de verbos como `mutate()` o `summarise()` | `summarise(across(where(is.numeric), mean))` |
+
+Ejemplo real del laboratorio de clasificación:
+
+```{r}
+# Código del laboratorio:
+# Default |>
+#   count(default) |>
+#   mutate(prop = n / sum(n))
+```
+
+Ejemplo de resumen por grupo:
+
+```{r}
+# Código del laboratorio:
+# tasas_marginales <- Default |>
+#   group_by(student) |>
+#   summarise(tasa = mean(default == "Yes"))
+```
+
+## 4.3 Combinar tablas
+
+| Función | Qué hace |
+|---|---|
+| `bind_rows(x, y)` | Apila tablas por filas; las columnas se emparejan por nombre |
+| `bind_cols(x, y)` | Pega columnas lado a lado; las filas deben corresponder en el mismo orden |
+| `inner_join(x, y, by = ...)` | Conserva coincidencias presentes en ambas tablas |
+| `left_join(x, y, by = ...)` | Conserva todas las filas de la tabla izquierda y agrega coincidencias |
+| `full_join(x, y, by = ...)` | Conserva filas de ambas tablas, coincidan o no |
+
+En regularización, `bind_rows()` se usa para reunir resultados de validación cruzada y bootstrap en una tabla y agregar un identificador del método.
+
+# 5. `tidyr`: cambiar la forma de los datos
+
+Estas funciones son útiles cuando se quiere graficar muchas variables en una misma estructura o cuando los datos vienen en formato ancho.
+
+| Función | Qué hace | Ejemplo |
+|---|---|---|
+| `pivot_longer()` | Convierte varias columnas en pares nombre-valor; pasa de ancho a largo | `pivot_longer(-alto_consumo, names_to = "var", values_to = "val")` |
+| `pivot_wider()` | Convierte valores de una columna en columnas; pasa de largo a ancho | `pivot_wider(names_from = variable, values_from = valor)` |
+| `separate()` | Divide una columna en varias | `separate(codigo, into = c("grupo", "numero"), sep = "-")` |
+| `separate_rows()` | Separa valores múltiples de una celda en varias filas | Se usa cuando una columna contiene varios elementos separados por un delimitador |
+| `unite()` | Combina varias columnas en una | `unite("id", grupo, numero, sep = "-")` |
+
+Ejemplo del laboratorio de clasificación:
+
+```{r}
+# Código del laboratorio:
+# auto |>
+#   select(-origin, -cylinders) |>
+#   pivot_longer(-alto_consumo,
+#                names_to = "var",
+#                values_to = "val") |>
+#   ggplot(aes(y = alto_consumo, x = val)) +
+#   geom_boxplot(aes(fill = alto_consumo)) +
+#   facet_wrap(~var, scales = "free_x")
+```
+
+La idea es que las variables numéricas queden en dos columnas comunes (`var` y `val`), para que `ggplot()` pueda crear un panel por variable.
+
+# 6. `ggplot2`: gráficos
+
+La lógica de `ggplot2` es construir un gráfico por capas: datos y variables estéticas, geometrías y ajustes.
+
+## 6.1 Estructura básica
+
+```{r}
+# Estructura general:
+# ggplot(datos, aes(x = variable_x, y = variable_y)) +
+#   geom_point() +
+#   labs(x = "Eje X", y = "Eje Y", title = "Título")
+```
+
+- `ggplot(datos, aes(...))`: inicia el gráfico y asigna variables a ejes, color, forma, tamaño o relleno.
+- `aes()`: define asociaciones entre columnas y propiedades visuales.
+- `+`: agrega una capa o modifica el gráfico.
+
+## 6.2 Geometrías usadas
+
+| Función | Qué representa | Ejemplo de uso |
+|---|---|---|
+| `geom_point()` | Diagrama de dispersión | Relación entre dos variables numéricas |
+| `geom_line()` | Une puntos siguiendo el orden de los datos | Tendencia de una tasa respecto a una variable |
+| `geom_path()` | Une puntos en el orden en que aparecen | Trayectoria o camino de coeficientes |
+| `geom_smooth()` | Agrega una curva o recta de ajuste | `geom_smooth(method = "lm", se = FALSE)` |
+| `geom_boxplot()` | Distribución por cuartiles y valores atípicos | Comparar una variable numérica entre clases |
+| `geom_bar()` | Barras de conteo | Frecuencias de categorías |
+| `geom_col()` | Barras con alturas dadas por los datos | Graficar coeficientes |
+| `geom_histogram()` | Histograma de una variable numérica | Distribución de réplicas bootstrap |
+| `geom_hline()` | Línea horizontal | Referencias o tasas marginales |
+| `geom_vline()` | Línea vertical | Umbral o referencia |
+| `geom_abline()` | Recta definida por intercepto y pendiente | Recta de referencia |
+| `geom_tile()` | Rectángulos en una grilla | Representación tipo mapa de calor |
+| `geom_text()` | Añade etiquetas de texto | Etiquetar puntos o valores |
+| `geom_errorbar()` | Barras de error | Mostrar incertidumbre de una métrica |
+
+## 6.3 Etiquetas, escalas y facetas
+
+| Función | Para qué sirve |
+|---|---|
+| `labs()` | Define título, ejes, leyendas y subtítulos |
+| `xlab()` | Define la etiqueta del eje X |
+| `facet_wrap(~variable)` | Divide un gráfico en paneles según una variable |
+| `theme()` | Ajusta elementos no relacionados con los datos, como leyenda y proporción |
+| `scale_x_log10()` | Usa escala logarítmica base 10 en el eje X |
+| `scale_x_continuous()` | Ajusta la escala continua del eje X |
+| `scale_color_gradient2()` | Define una escala de color divergente |
+| `position_dodge()` | Coloca barras lado a lado en lugar de superponerlas |
+| `coord_equal()` | Usa la misma escala física en los ejes |
+| `autoplot()` | Método de gráfico automático para ciertos objetos; su resultado depende de la clase del objeto |
+
+Los argumentos `alpha`, `size`, `linewidth`, `linetype`, `fill`, `color`, `show.legend`, `se`, `position`, `scales` y `nrow` controlan aspectos visuales o de presentación.
+
+## 6.4 `GGally::ggpairs()`
+
+Construye una matriz de gráficos por pares para varias variables. Es útil en la exploración inicial porque permite ver dispersiones, distribuciones y asociaciones en una única figura.
+
+```{r}
+# Código del laboratorio de regresión:
+# GGally::ggpairs(nrc, columns = c(2, 3, 4))
+```
+
+## 6.5 `patchwork`
+
+Permite combinar gráficos que ya se crearon por separado:
+
+```{r}
+# Ejemplo de los laboratorios:
+# g1 + g2 + g3
+```
+
+El signo `+` aquí organiza gráficos en una misma figura cuando los objetos son gráficos de `ggplot2` y `patchwork` está cargado.
+
+# 7. `parsnip`, `recipes` y `workflows`
+
+## 7.1 Especificar un modelo con `parsnip`
+
+La especificación describe **qué modelo** se quiere ajustar; todavía no es el ajuste a los datos.
+
+| Función | Uso |
+|---|---|
+| `linear_reg()` | Especifica una regresión lineal |
+| `logistic_reg()` | Especifica una regresión logística |
+| `discrim_linear()` | Especifica análisis discriminante lineal |
+| `discrim_quad()` | Especifica análisis discriminante cuadrático |
+| `nearest_neighbor()` | Especifica un modelo de vecinos más cercanos (KNN) |
+| `set_engine()` | Elige la implementación computacional, por ejemplo `"lm"`, `"glm"`, `"glmnet"` o `"kknn"` |
+| `set_mode()` | Declara el tipo de tarea, por ejemplo `"regression"` o `"classification"` |
+| `show_engines()` | Lista motores disponibles para un tipo de modelo |
+| `fit()` | Ajusta una especificación a datos |
+| `fit_xy()` | Ajusta indicando por separado predictores `x` y respuesta `y` |
+| `predict()` | Produce predicciones con el modelo ajustado |
+
+Ejemplo del laboratorio de regresión:
+
+```{r}
+# Código del laboratorio:
+# mod <- linear_reg() |>
+#   set_engine("lm")
+#
+# lm_fit <- mod |>
+#   fit(rank ~ research + student + diversity, data = nrc)
+```
+
+En ese ejemplo, `linear_reg()` define la clase de modelo, `set_engine("lm")` el motor y `fit()` estima los coeficientes usando la fórmula y los datos.
+
+## 7.2 Recetas con `recipes`
+
+Una receta define los pasos de preprocesamiento. Se especifica con los datos de entrenamiento y luego se integra al workflow.
+
+| Función | Qué hace |
+|---|---|
+| `recipe(formula, data)` | Define respuesta y predictores de la receta |
+| `update_role()` | Cambia el rol de una columna, por ejemplo para conservar un identificador sin usarlo como predictor |
+| `step_dummy()` | Convierte predictores categóricos en variables indicadoras (dummies) |
+| `step_normalize()` | Centra y escala variables numéricas usando la media y el desvío estimados en entrenamiento |
+| `step_zv()` | Elimina predictores de varianza cero |
+| `all_predictors()` | Selecciona todos los predictores en una receta |
+| `all_numeric_predictors()` | Selecciona los predictores numéricos |
+| `all_nominal_predictors()` | Selecciona predictores nominales/categóricos |
+| `prep()` | Aprende los parámetros de los pasos de la receta a partir de los datos |
+| `bake()` | Aplica una receta ya preparada a datos |
+
+Ejemplo del laboratorio de regularización:
+
+```{r}
+# Código del laboratorio:
+# office_rec <- recipe(imdb_rating ~ ., data = office_train) |>
+#   update_role(episode_name, new_role = "ID") |>
+#   step_dummy(season) |>
+#   step_zv(all_predictors()) |>
+#   step_normalize(all_numeric_predictors())
+```
+
+Puntos importantes:
+
+- `~ .` significa que se usan todas las demás columnas como predictores, salvo las que se excluyan o tengan otro rol.
+- La receta debe aprender transformaciones usando el conjunto de entrenamiento, no el test.
+- La normalización es especialmente importante para KNN y para métodos penalizados como ridge y lasso, porque dependen de distancias o de la escala de los coeficientes.
+- `step_dummy()` convierte categorías en columnas numéricas para que las usen los modelos que lo requieren.
+- `step_zv()` elimina columnas constantes, que no aportan variación útil al modelo.
+
+## 7.3 Workflows
+
+| Función | Qué hace |
+|---|---|
+| `workflow()` | Crea un contenedor para modelo y preprocesamiento |
+| `add_recipe()` | Agrega una receta al workflow |
+| `add_model()` | Agrega la especificación del modelo |
+| `extract_fit_parsnip()` | Extrae el ajuste del modelo desde un workflow o resultado compatible |
+| `extract_fit_engine()` | Extrae el objeto del motor subyacente |
+| `extract_workflow()` | Recupera el workflow desde un objeto compatible |
+
+Ejemplo general:
+
+```{r}
+# Código del laboratorio:
+# mi_workflow <- workflow() |>
+#   add_recipe(office_rec) |>
+#   add_model(mi_spec)
+#
+# mi_modelo <- mi_workflow |>
+#   fit(office_train)
+```
+
+La ventaja del workflow es mantener unidos el preprocesamiento y el modelo, de modo que los mismos pasos se apliquen de forma consistente al ajustar y predecir.
+
+# 8. `rsample` y `tune`: evaluación y selección
+
+## 8.1 Separar datos y remuestrear
+
+| Función | Qué hace |
+|---|---|
+| `initial_split()` | Crea una partición inicial de entrenamiento y test |
+| `training()` | Extrae la parte de entrenamiento |
+| `testing()` | Extrae la parte de test |
+| `vfold_cv()` | Crea particiones para validación cruzada de \(v\) pliegues |
+| `bootstraps()` | Crea remuestras bootstrap para evaluación/remuestreo |
+
+Ejemplo del laboratorio de clasificación:
+
+```{r}
+# Código del laboratorio:
+# set.seed(1234)
+# auto_split <- initial_split(auto, prop = 3 / 4, strata = alto_consumo)
+# auto_train <- training(auto_split)
+# auto_test <- testing(auto_split)
+```
+
+- `prop = 3 / 4`: reserva tres cuartas partes para entrenamiento y el resto para test.
+- `strata = alto_consumo`: intenta conservar la proporción de las clases en ambos conjuntos.
+- `set.seed(1234)`: permite reproducir la partición.
+
+**El test se reserva para una evaluación final.** No se debe usar repetidamente para elegir hiperparámetros, porque eso convertiría el test en parte del proceso de selección.
+
+## 8.2 Validación cruzada
+
+`vfold_cv(datos, v = 5)` divide los datos en cinco pliegues. En cada iteración se entrena con algunos pliegues y se evalúa en el restante. Luego se resumen las métricas entre iteraciones.
+
+```{r}
+# Código del laboratorio de regularización:
+# office_cv <- vfold_cv(office_train, v = 5)
+```
+
+## 8.3 Ajustar hiperparámetros
+
+| Función | Qué hace |
+|---|---|
+| `tune()` | Marca un argumento del modelo como parámetro a optimizar |
+| `penalty()` | Define el parámetro de penalización usado por ridge/lasso |
+| `grid_regular()` | Construye una grilla regular de valores candidatos |
+| `tune_grid()` | Ajusta los candidatos en las remuestras indicadas |
+| `collect_metrics()` | Extrae las métricas calculadas durante el tuning |
+| `select_best()` | Selecciona el valor que optimiza una métrica |
+| `select_by_one_std_err()` | Aplica la regla de un error estándar para elegir un modelo más simple dentro de una tolerancia |
+| `finalize_workflow()` | Inserta los hiperparámetros seleccionados en el workflow |
+| `last_fit()` | Ajusta el workflow final con el entrenamiento y evalúa en el test de la partición |
+
+Ejemplo de los laboratorios:
+
+```{r}
+# Código del laboratorio de regularización:
+# tune_spec <- linear_reg(penalty = tune(), mixture = 1) |>
+#   set_engine("glmnet")
+#
+# lambda_grid <- grid_regular(
+#   penalty(range = c(-5, 0)),
+#   levels = 50
+# )
+#
+# lasso_cv_tune <- tune_grid(
+#   lasso_wf,
+#   resamples = office_cv,
+#   grid = lambda_grid
+# )
+```
+
+En este ejemplo `penalty = tune()` indica que \(\lambda\) no se fija de antemano. `grid_regular()` define los valores candidatos y `tune_grid()` evalúa cada combinación en las remuestras.
+
+# 9. `yardstick`: métricas de desempeño
+
+## 9.1 Regresión
+
+| Función | Interpretación |
+|---|---|
+| `rmse()` | Raíz del error cuadrático medio; penaliza más los errores grandes |
+| `rmse_vec(truth, estimate)` | Versión vectorial de RMSE |
+| `rsq()` / `rsq_vec()` | Coeficiente \(R^2\), según la interfaz usada |
+| `metrics()` | Calcula el conjunto de métricas aplicables a predicciones |
+
+Ejemplo de la lógica de los ejercicios:
+
+```{r}
+# rmse(truth = Apps, estimate = .pred)
+```
+
+`truth` es el valor observado y `estimate` es la predicción. Para evaluar predicciones, las dos columnas deben corresponder a las mismas observaciones.
+
+## 9.2 Clasificación
+
+| Función | Qué mide |
+|---|---|
+| `conf_mat()` | Matriz de confusión: cruza clase predicha y observada |
+| `accuracy()` / `accuracy_vec()` | Proporción de clasificaciones correctas |
+| `sens()` / `sensitivity()` | Proporción de positivos reales detectados |
+| `spec()` / `specificity()` | Proporción de negativos reales identificados |
+| `roc_curve()` | Calcula sensibilidad y tasa de falsos positivos para distintos umbrales |
+| `roc_auc()` | Área bajo la curva ROC; resume discriminación a través de umbrales |
+| `metric_set()` | Crea una función que calcula varias métricas juntas |
+
+La exactitud (*accuracy*) puede ser engañosa si una clase es muy poco frecuente. En el laboratorio `Default`, la clase de impago es minoritaria; por eso también importan sensibilidad, especificidad y ROC/AUC.
+
+# 10. `broom`: interpretar y diagnosticar modelos
+
+`broom` estandariza la salida de muchos modelos en tablas que se pueden filtrar, resumir y graficar con `dplyr` y `ggplot2`.
+
+## `tidy()`: una fila por término o coeficiente
+
+Se usa para examinar estimaciones y, según el método, errores estándar, estadísticos e intervalos.
+
+```{r}
+# Código del laboratorio de regresión:
+# broom::tidy(lm_fit)
+```
+
+En clasificación también aparece `tidy()` sobre modelos logísticos; en regularización se usa para extraer coeficientes y comparar cuáles son cero o no.
+
+## `glance()`: una fila con medidas globales del ajuste
+
+```{r}
+# Código del laboratorio de regresión:
+# broom::glance(lm_fit)
+```
+
+Se utiliza para consultar medidas generales de ajuste, como \(R^2\), \(R^2\) ajustado, estadísticos globales y criterios de información, según el tipo de modelo.
+
+## `augment()`: una fila por observación
+
+Agrega a los datos información del modelo, como predicción, residuo y otras columnas diagnósticas cuando están disponibles.
+
+```{r}
+# Código del laboratorio de regresión:
+# broom::augment(lm_fit, new_data = nrc)
+```
+
+En los ejercicios de evaluación se puede usar para obtener predicciones sobre train o test y luego calcular RMSE. El argumento `new_data` indica las observaciones sobre las que se quieren generar resultados.
+
+**Regla práctica:** `tidy()` para los términos del modelo; `glance()` para el resumen global; `augment()` para observaciones individuales.
+
+# 11. `dotwhisker`: visualizar coeficientes
+
+`dwplot()` crea un gráfico de estimaciones con intervalos, útil para comparar los coeficientes del modelo. Los argumentos `dot_args` y `whisker_args` permiten modificar puntos y barras; `vline` permite añadir una línea de referencia.
+
+```{r}
+# Código del laboratorio de regresión:
+# dotwhisker::dwplot(broom::tidy(lm_fit))
+```
+
+En un modelo lineal, la línea vertical en cero ayuda a identificar qué intervalos incluyen o no el cero. La lectura debe considerar las unidades de cada predictor y el intervalo mostrado.
+
+# 12. Bootstrap: `boot` y funciones relacionadas
+
+El bootstrap aproxima la variabilidad de un estadístico mediante muchas muestras generadas con reemplazo a partir de los datos observados.
+
+| Función | Qué hace |
+|---|---|
+| `boot()` | Ejecuta un procedimiento bootstrap con una función estadística definida por el usuario |
+| `boot.ci()` | Calcula intervalos de confianza a partir de un objeto bootstrap |
+| `sample()` | En la versión manual, sortea observaciones, normalmente con `replace = TRUE` |
+| `replicate()` | Repite el sorteo/cálculo muchas veces |
+| `mean()`, `sd()`, `quantile()` | Resumen la distribución bootstrap o calculan intervalos percentiles |
+
+El laboratorio de regularización usa el bootstrap para estudiar sesgo, error estándar e intervalos de confianza; también propone un intervalo percentil para una correlación.
+
+## Idea del procedimiento
+
+1. Tomar una muestra de tamaño \(n\) con reemplazo a partir de los datos observados.
+2. Calcular el estadístico de interés en esa muestra.
+3. Repetir el proceso \(B\) veces.
+4. Usar la distribución de las \(B\) estimaciones para estudiar variabilidad o construir un intervalo.
+
+Un intervalo percentil al 95% usa los cuantiles 0.025 y 0.975 de las réplicas bootstrap. No debe asumirse automáticamente que la distribución bootstrap sea simétrica.
+
+# 13. Ridge, lasso y regularización con `glmnet`
+
+En el laboratorio de regularización, `linear_reg()` se combina con el motor `"glmnet"`. La penalidad se controla con `penalty` (\(\lambda\)) y `mixture`:
+
+- `mixture = 0`: ridge.
+- `mixture = 1`: lasso.
+- Valores entre 0 y 1: elastic net.
+
+```{r}
+# Código del laboratorio de regularización:
+# ridge_spec <- linear_reg(penalty = 0.1, mixture = 0) |>
+#   set_engine("glmnet")
+#
+# lasso_spec <- linear_reg(penalty = 0.1, mixture = 1) |>
+#   set_engine("glmnet")
+```
+
+- **Ridge** encoge los coeficientes hacia cero, pero normalmente no los anula exactamente.
+- **Lasso** puede anular coeficientes y seleccionar un subconjunto de predictores.
+- Un \(\lambda\) muy pequeño penaliza poco; uno muy grande puede simplificar demasiado el modelo.
+- La selección de \(\lambda\) se hace con remuestreo en el conjunto de entrenamiento, no mirando el test.
+
+Funciones asociadas:
+
+- `autoplot()`: visualiza el camino de regularización o el perfil de tuning cuando el objeto tiene un método disponible.
+- `tidy(penalty = ...)`: extrae coeficientes para una penalidad concreta en los ajustes compatibles.
+- `abs()`: permite ordenar coeficientes por magnitud.
+- `filter(estimate != 0)`: conserva coeficientes no nulos.
+- `count(sobrevive = estimate != 0)`: cuenta cuántos coeficientes quedaron en cero y cuántos no.
+
+# 14. Recorrido por laboratorio: qué se hace y con qué funciones
+
+## 14.1 Laboratorio de regresión
+
+### Objetivo
+
+Estudiar la relación entre una respuesta numérica (`rank`) y predictores (`research`, `student`, `diversity`), pasando de la regresión lineal clásica a un flujo con `tidymodels`.
+
+### Secuencia de trabajo
+
+1. **Explorar variables:** `read_csv()` o `read.csv()` para importar; `glimpse()`, `head()`, `summary()` y `GGally::ggpairs()` para entender datos y relaciones.
+2. **Visualizar relaciones:** `ggplot()`, `aes()`, `geom_point()` y `geom_smooth()`.
+3. **Ajustar MCO:** `lm()` en el repaso de R base; observar coeficientes y pruebas con `summary()`.
+4. **Hacer inferencia:** `confint()` para intervalos; `anova()` para contrastar modelos; interpretar estimaciones, errores estándar y pruebas según el modelo.
+5. **Diagnosticar:** residuos, valores ajustados y observaciones potencialmente influyentes con `fitted()`, `rstudent()`, `hat()` y gráficos.
+6. **Comparar especificaciones:** considerar términos adicionales e interacciones, y comparar modelos con las herramientas del laboratorio.
+7. **Repetir el flujo con tidymodels:** `linear_reg()`, `set_engine("lm")`, `fit()` o `fit_xy()`.
+8. **Ordenar resultados:** `broom::tidy()` para coeficientes y `broom::glance()` para el ajuste global.
+9. **Diagnosticar observaciones:** `broom::augment()` para predicciones y residuos por fila.
+10. **Mostrar coeficientes:** `dotwhisker::dwplot()`.
+11. **Predecir para combinaciones nuevas:** `predict()` y una grilla de combinaciones creada con `expand_grid()`; luego visualizar los resultados.
+
+Ejemplo representativo del laboratorio:
+
+```{r}
+# Código del laboratorio de regresión:
+# mod <- linear_reg() |>
+#   set_engine("lm")
+#
+# lm_fit <- mod |>
+#   fit(rank ~ research + student + diversity, data = nrc)
+#
+# broom::tidy(lm_fit)
+# broom::glance(lm_fit)
+# broom::augment(lm_fit, new_data = nrc)
+```
+
+**Diferencia conceptual:** `lm()` ajusta directamente el modelo; `parsnip` lo especifica con una interfaz uniforme y `fit()` realiza el ajuste. `broom` ayuda a transformar los resultados para analizarlos y graficarlos.
+
+## 14.2 Laboratorio de clasificación
+
+### Objetivo
+
+Predecir una variable categórica. El laboratorio comienza con impago (`Default`) y continúa con la clasificación de autos de alto/bajo consumo (`Auto`).
+
+### Sección de repaso: regresión logística y LDA
+
+- `data(Default, package = "ISLR2")`: carga los datos.
+- `glm(..., family = binomial)`: ajusta regresión logística.
+- `predict(..., type = "response")`: obtiene probabilidades estimadas.
+- `MASS::lda()`: ajusta análisis discriminante lineal.
+- `predict(lda_model)`: devuelve clases y probabilidades posteriores.
+- `table()`: crea una matriz de confusión.
+- `ifelse()`: cambia la clase según un umbral de probabilidad.
+- `sum(diag(conf)) / sum(conf)`: calcula accuracy manualmente.
+- Sensibilidad y especificidad se calculan usando las celdas de la matriz de confusión.
+
+### Parte principal: clasificación con tidymodels
+
+1. **Preparar la respuesta:** `mutate()`, `if_else()` y `factor()` crean la clase binaria y definen su orden.
+2. **Explorar:** `pivot_longer()`, `ggplot()`, `geom_boxplot()`, `geom_bar()` y `facet_wrap()`.
+3. **Separar train/test:** `initial_split()`, `training()` y `testing()`.
+4. **Definir preprocesamiento:** `recipe()`, `step_dummy()`, `step_normalize()` y `step_zv()`.
+5. **Especificar modelos:** `logistic_reg()`, `discrim_linear()` y `nearest_neighbor()`, junto con `set_engine()` y `set_mode()` cuando corresponde.
+6. **Crear workflow:** `workflow()`, `add_recipe()` y `add_model()`.
+7. **Elegir \(k\) para KNN:** `tune()`, `vfold_cv()`, `grid_regular()` y `tune_grid()`.
+8. **Finalizar el modelo:** `select_best()` y `finalize_workflow()`.
+9. **Evaluar en test:** predicciones y métricas de `yardstick`, como `conf_mat()`, `roc_curve()` y `roc_auc()`.
+
+Ejemplo de partición del laboratorio:
+
+```{r}
+# Código del laboratorio de clasificación:
+# set.seed(1234)
+# auto_split <- initial_split(auto, prop = 3 / 4, strata = alto_consumo)
+# auto_train <- training(auto_split)
+# auto_test <- testing(auto_split)
+```
+
+**Idea clave:** la clasificación no se evalúa solamente con accuracy. Si las clases están desbalanceadas, hay que estudiar sensibilidad, especificidad y la curva ROC, y recordar que el umbral de clasificación afecta el balance entre errores.
+
+## 14.3 Laboratorio de regularización
+
+### Objetivo
+
+Comparar MCO con métodos que penalizan los coeficientes y estudiar cómo elegir la intensidad de penalización. El ejemplo trabajado usa episodios de *The Office* para predecir `imdb_rating`; los ejercicios proponen aplicar el flujo a `College` para predecir `Apps`.
+
+### Sección de repaso: bootstrap
+
+1. **Definir el estadístico:** por ejemplo, media, correlación u otro resumen.
+2. **Generar remuestras:** `sample(..., replace = TRUE)` o `boot()`.
+3. **Repetir el cálculo:** `replicate()` o el mecanismo de `boot()`.
+4. **Resumir la distribución:** `mean()`, `sd()` y `quantile()`.
+5. **Construir un intervalo:** `boot.ci()` o cuantiles bootstrap.
+
+### Parte principal: ridge y lasso
+
+1. **Explorar datos:** `glimpse()`, `ggplot()` y `geom_boxplot()`.
+2. **Particionar:** `initial_split()` con `strata` cuando se necesita conservar la representación de grupos.
+3. **Crear receta:** `recipe()`, `update_role()`, `step_dummy()`, `step_zv()` y `step_normalize()`.
+4. **Especificar ridge/lasso:** `linear_reg(penalty = ..., mixture = ...)` y `set_engine("glmnet")`.
+5. **Visualizar coeficientes:** `autoplot()` y `tidy(penalty = ...)`.
+6. **Elegir penalidad:** `vfold_cv()`, `penalty()`, `grid_regular()`, `tune_grid()` y `collect_metrics()`.
+7. **Seleccionar y evaluar:** `select_best()`, `finalize_workflow()` y `last_fit()`.
+8. **Comparar validación cruzada y bootstrap:** `bootstraps()` y `bind_rows()`.
+9. **Interpretar selección de variables:** `filter(estimate != 0)`, `count()` y gráficos con `geom_col()`.
+
+Ejemplo de receta y especificación:
+
+```{r}
+# Código del laboratorio de regularización:
+# office_rec <- recipe(imdb_rating ~ ., data = office_train) |>
+#   update_role(episode_name, new_role = "ID") |>
+#   step_dummy(season) |>
+#   step_zv(all_predictors()) |>
+#   step_normalize(all_numeric_predictors())
+#
+# lasso_spec <- linear_reg(penalty = 0.1, mixture = 1) |>
+#   set_engine("glmnet")
+```
+
+**Idea clave:** ridge y lasso no se limitan a ajustar una recta: agregan una penalización que controla el tamaño de los coeficientes. La intensidad de penalización se selecciona con remuestreo, y el test se reserva para la evaluación final.
+
+# 15. Funciones de importación, generación de datos y preparación
+
+| Función | Laboratorio / uso |
+|---|---|
+| `read_csv()` | Lee archivos CSV con `readr`; usada en regresión |
+| `read.csv()` | Alternativa de R base para importar CSV |
+| `data()` | Carga conjuntos de datos incluidos en paquetes |
+| `expand_grid()` | Genera todas las combinaciones de los valores proporcionados; se usa para construir escenarios de predicción |
+| `file.exists()` | Comprueba si un archivo está disponible localmente |
+| `download.file()` | Descarga un archivo si falta |
+| `cut_number()` | Agrupa valores numéricos en intervalos con cantidades parecidas de observaciones |
+| `factor()` | Define variables categóricas y el orden de sus niveles |
+| `if_else()` / `ifelse()` | Crea variables o clases según una condición |
+| `median()` | En clasificación se usa para definir alto/bajo consumo a partir de la mediana de `mpg` |
+| `set.seed()` | Hace reproducibles particiones y simulaciones |
+
+# 16. Argumentos y expresiones que conviene reconocer
+
+| Sintaxis | Significado |
+|---|---|
+| `y ~ x` | Modela la respuesta `y` usando el predictor `x` |
+| `y ~ x1 + x2` | Usa dos predictores |
+| `y ~ .` | Usa todas las demás columnas como predictores, salvo exclusiones/roles de la receta |
+| `data = datos` | Indica dónde se encuentran las variables de la fórmula |
+| `family = binomial` | Indica respuesta binaria en `glm()` para regresión logística |
+| `type = "response"` | En la logística devuelve probabilidades en vez de la escala del logit |
+| `newdata = datos_nuevos` | Predice para nuevas observaciones |
+| `se = FALSE` | Oculta la banda de incertidumbre en `geom_smooth()` |
+| `replace = TRUE` | Muestreo con reemplazo, central para bootstrap |
+| `prop = 3 / 4` | Proporción de datos destinada a entrenamiento |
+| `strata = variable` | Mantiene aproximadamente la composición de grupos en la partición/remuestreo |
+| `v = 5` | Número de pliegues de validación cruzada |
+| `levels = 50` | Número de niveles/candidatos de la grilla en el ejemplo |
+| `penalty = tune()` | Marca la penalidad como hiperparámetro a seleccionar |
+| `mixture = 0` / `mixture = 1` | Ridge / lasso en el motor `glmnet` |
+| `.groups = "drop"` | Elimina la agrupación del resultado de `summarise()` |
+| `names_to`, `values_to` | Nombres de las columnas creadas por `pivot_longer()` |
+| `scales = "free_x"` | Permite que los paneles tengan escalas independientes en el eje X |
+| `alpha`, `size`, `linewidth`, `linetype` | Ajustan transparencia, tamaño, grosor y tipo de línea de gráficos |
+
+# 17. Diferencias que suelen confundirse
+
+## Especificar vs. ajustar
+
+- `linear_reg()` **especifica** la familia del modelo.
+- `set_engine("lm")` selecciona la implementación.
+- `fit()` **ajusta** el modelo a los datos.
+- `predict()` genera predicciones a partir del ajuste.
+
+## Coeficientes vs. ajuste global vs. diagnóstico por observación
+
+- `tidy(modelo)`: coeficientes/términos.
+- `glance(modelo)`: medidas globales.
+- `augment(modelo)`: predicciones, residuos y datos por observación.
+
+## Train vs. test vs. validación cruzada
+
+- **Train:** se usa para aprender los parámetros del modelo.
+- **Validación cruzada:** se usa dentro del entrenamiento para comparar modelos o elegir hiperparámetros.
+- **Test:** se reserva para evaluar el modelo elegido con datos no usados durante el ajuste/selección.
+
+## Regresión vs. clasificación
+
+- En **regresión**, la respuesta es numérica y son comunes métricas como RMSE.
+- En **clasificación**, la respuesta es una clase; se evalúa con matriz de confusión, sensibilidad, especificidad, ROC/AUC, entre otras.
+
+## `lm()` vs. `glm()`
+
+- `lm()` se usa para modelos lineales con respuesta numérica bajo el planteo de regresión lineal.
+- `glm(..., family = binomial)` se usa en el laboratorio para regresión logística con respuesta binaria.
+
+## `pivot_longer()` vs. `pivot_wider()`
+
+- `pivot_longer()`: muchas columnas se convierten en filas.
+- `pivot_wider()`: los valores de una columna pasan a ser columnas.
+
+# 18. Chuleta rápida por tarea
+
+| Si querés… | Empezá por… |
+|---|---|
+| Leer un CSV | `read_csv()` |
+| Entender la estructura | `glimpse()` o `str()` |
+| Elegir columnas | `select()` |
+| Filtrar observaciones | `filter()` |
+| Crear una variable | `mutate()` |
+| Resumir por grupos | `group_by()` + `summarise()` |
+| Hacer una matriz de gráficos | `GGally::ggpairs()` |
+| Graficar relaciones | `ggplot()` + `aes()` + `geom_*()` |
+| Ajustar una regresión lineal clásica | `lm()` |
+| Ajustar una logística clásica | `glm(..., family = binomial)` |
+| Especificar un modelo con interfaz tidymodels | `linear_reg()` / `logistic_reg()` + `set_engine()` |
+| Preparar variables | `recipe()` + `step_*()` |
+| Particionar train/test | `initial_split()` + `training()` + `testing()` |
+| Hacer validación cruzada | `vfold_cv()` |
+| Elegir un hiperparámetro | `tune()` + `tune_grid()` + `select_best()` |
+| Evaluar regresión | `rmse()` |
+| Evaluar clasificación | `conf_mat()`, sensibilidad/especificidad, `roc_auc()` |
+| Ver coeficientes | `broom::tidy()` |
+| Ver medidas globales | `broom::glance()` |
+| Ver predicciones y residuos por fila | `broom::augment()` |
+| Graficar coeficientes con intervalos | `dotwhisker::dwplot()` |
+| Calcular incertidumbre por bootstrap | `boot()` / `boot.ci()` |
+| Ajustar ridge | `linear_reg(mixture = 0)` + `set_engine("glmnet")` |
+| Ajustar lasso | `linear_reg(mixture = 1)` + `set_engine("glmnet")` |
+
+# 19. Comprobación antes de interpretar resultados
+
+Antes de sacar conclusiones de cualquier laboratorio, revisá:
+
+- [ ] ¿Identifiqué correctamente la variable respuesta y los predictores?
+- [ ] ¿La variable respuesta es numérica o categórica?
+- [ ] ¿El preprocesamiento se aprende solamente con el conjunto de entrenamiento?
+- [ ] ¿Reservé el test para la evaluación final?
+- [ ] ¿Estoy usando una métrica apropiada para el problema?
+- [ ] ¿Estoy distinguiendo asociación, predicción e inferencia?
+- [ ] ¿Interpreté los coeficientes en la escala correcta?
+- [ ] ¿Revisé residuos y posibles problemas de ajuste cuando corresponde?
+- [ ] ¿La selección de hiperparámetros se hizo con remuestreo y no mirando el test?
+- [ ] ¿Puedo explicar qué hace cada función principal de la cadena de código?
+
+---
+
+**Nota de uso:** esta guía sirve como mapa de referencia para los tres laboratorios disponibles. Si se agregan otros laboratorios al curso, habrá que ampliar el consolidado para incluir sus paquetes, funciones y objetivos específicos.

@@ -430,7 +430,7 @@ La implementación de `glmnet` en `parsnip` tiene ciertas peculiaridades documen
 
 ```{r}
 #| attr-output: '.details summary="Resultado"'
-ridge_spec <- linear_reg(penalty = 0.1, mixture = 0) |> # en mixture un 0 es un ridge y un 1 es un lazzo
+ridge_spec <- linear_reg(penalty = 0.1, mixture = 0) |> # en mixture un 0 es un ridge y un 1 es un lasso
     set_engine("glmnet")
 
 ridge_fit <- workflow() |>
@@ -764,17 +764,47 @@ ridge_fit |>
 Definí la receta `college_recipe` para los modelos regularizados: `Apps ~ .` sobre el entrenamiento, con dummies para todos los predictores nominales (`step_dummy(all_nominal_predictors())`) y todos los predictores normalizados. ¿Por qué la normalización acá no es opcional?
 
 ```{r}
-# Escribí tu solución acá
-
+college_recipe <- recipe(Apps ~ ., data = college_train) %>% 
+  step_dummy(Private) %>% # convierte las categoricas a dummies
+  step_zv(all_predictors()) %>% #elimina predictores de varianza cero
+  step_normalize(all_numeric_predictors()) # normaliza los predictores numéricos
 ```
+
+Es necesario normalizar para ridge y lasso porque la penalización depende de los coeficientes: si los predictores están en escalas muy diferentes, la penalización puede afectarlos de manera desigual.
 
 ### Ejercicio 6
 
 Ahora sí: ajustá **ridge** con la receta del Ejercicio 5, eligiendo $\lambda$ con validación cruzada de 5 particiones y una grilla regular de 50 valores. Usá la información del `autoplot()` del Ejercicio 4 para definir el rango de la grilla (por ejemplo `penalty(range = c(-5, 3))`). Reportá el RMSE en el conjunto de testeo con `last_fit()`.
 
 ```{r}
-# Escribí tu solución acá
+lambda_grid <- grid_regular(
+  penalty(range = c(-5, 3)),
+  levels = 50) # Crea una grilla de 50 valores candidatos para lambda, entre 10^-5 y 10^3
 
+college_folds <- vfold_cv(college_train, v = 5) # Crea 5 particiones para hacer validación cruzada
+
+ridge_spec <- linear_reg(
+  penalty = tune(), mixture = 0) %>% # Define un modelo ridge con lambda por elegir (tune())
+  set_engine("glmnet") # Usa glmnet para ajustar el modelo
+
+ridge_wf <- workflow() %>%
+  add_recipe(college_recipe) %>%
+  add_model(ridge_spec) # Combina la receta de preprocesamiento y el modelo ridge
+
+ridge_tuned <- tune_grid(
+  ridge_wf,
+  resamples = college_folds,
+  grid = lambda_grid) # Evalúa los 50 valores de lambda mediante validación cruzada
+
+mejor_lambda <- select_best(ridge_tuned, metric = "rmse") # Selecciona el lambda con menor RMSE promedio en validación cruzada
+
+ridge_final <- finalize_workflow(ridge_wf, mejor_lambda) # Fija el mejor lambda en el workflow
+
+ridge_test <- last_fit(
+  ridge_final,
+  College_split) # Ajusta el modelo final con entrenamiento y lo evalúa en test
+
+collect_metrics(ridge_test) # Muestra el RMSE y el R² obtenidos en el conjunto de test
 ```
 
 ### Ejercicio 7
