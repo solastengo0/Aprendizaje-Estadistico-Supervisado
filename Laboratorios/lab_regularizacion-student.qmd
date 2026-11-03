@@ -49,7 +49,7 @@ pkg <- c(
 
 # Esto es necesario solamente una vez
 
-install.packages(pkg)
+# install.packages(pkg)
 ```
 
 ##### Carga de paquetes en la sesión
@@ -679,10 +679,9 @@ glimpse(College)
 Particioná los datos en entrenamiento (3/4) y testeo (1/4). Nombralos `college_train` y `college_test`, y fijá una semilla para que sea reproducible.
 
 ```{r}
-#| attr-output: '.details summary="Resultado"'
 set.seed(1234)
 
-College_split <- initial_split(College, prop = 3 / 4, strata = Private)
+College_split <- initial_split(College, prop = 3 / 4)
 college_train <- training(College_split)
 college_test <- testing(College_split)
 
@@ -698,7 +697,7 @@ mod <- linear_reg() %>%
   set_engine("lm")
 
 mod_fit <- mod %>% 
-  fit(Apps ~ ., data = college_test)
+  fit(Apps ~ ., data = college_train)
 
 bind_rows(
   entrenamiento = mod_fit %>% 
@@ -710,7 +709,20 @@ bind_rows(
   .id = "conjunto"
 )
 
-## !! Ver como hacer esto sin usar bind_rows
+```
+
+El error de testeo es el creíble: el de entrenamiento es optimista porque el modelo se ajustó para minimizarlo (con grande, MCO puede acercarse a los datos de train tanto como quiera).
+
+La alternativa con workflow: como todavía no hay receta, el pre-procesamiento se reemplaza por add_formula() (y si después queremos agregar una receta, cambia una sola línea):
+
+```{r}
+lm_wf_fit <- workflow() %>% 
+    add_formula(Apps ~ .) %>% 
+    add_model(mod) %>% 
+    fit(college_train)
+
+lm_wf_fit %>% 
+    extract_fit_engine()
 ```
 
 ```{r}
@@ -740,24 +752,34 @@ ridge_fit_0 <- ridge_spec_0 %>%
 tidy(ridge_fit_0)
 ```
 
+```{r}
+bind_rows(
+    entrenamiento = ridge_fit_0 %>% 
+        augment(new_data = college_train) %>% 
+        rmse(truth = Apps, estimate = .pred),
+    testeo = ridge_fit_0 %>% 
+        augment(new_data = college_test) %>% 
+        rmse(truth = Apps, estimate = .pred),
+    .id = "conjunto"
+)
+```
+Con $\lambda = 0$ la penalidad no actúa y ridge es (casi) MCO: los errores quedan prácticamente iguales a los del Ejercicio 2. Notar que acá no usamos receta: nos salva que glmnet estandariza internamente por defecto (Parte 4).
+
 ### Ejercicio 4
 
 Aunque lo ajustamos con $\lambda = 0$, `glmnet` calculó **todo el camino de regularización** (Parte 5). Usando `autoplot()` sobre el ajuste anterior: ¿entre qué valores es razonable buscar $\lambda$ para estos datos? Mostrá los coeficientes para un $\lambda$ grande (por ejemplo 1000) con `tidy(penalty = 1000)` y comparalos con los de $\lambda = 0$.
 
 ```{r}
-ridge_spec <- linear_reg(penalty = 0.1, mixture = 0) |> # en mixture un 0 es un ridge y un 1 es un lazzo
-    set_engine("glmnet")
-
-ridge_fit <- workflow() |>
-    add_recipe(office_rec) |>
-    add_model(ridge_spec) |>
-    fit(office_train)
-
-ridge_fit |>
-    extract_fit_parsnip() |>
-    autoplot() +
-    labs(title = "Ridge: camino de regularización")
+ridge_fit_0 %>% 
+  autoplot()
 ```
+
+El camino que ajustó glmnet va de $\lambda \approx 4 \times 10^2$ a $4 \times 10^6$ , órdenes de magnitud más grandes que en el lab, porque Apps está en su escala original (llega a 48.000) y no la normalizamos. Los coeficientes recién colapsan del todo para $\lambda$ enormes; la zona donde “pasan cosas” arranca alrededor de $10^2-10^3$, y eso es lo que vamos a usar para definir la grilla del Ejercicio 6.
+
+```{r}
+tidy(ridge_fit_0, penalty = 1000)
+```
+Con $\lambda = 1000$ los coeficientes ya están visiblemente encogidos respecto a los de $\lambda = 0$ (comparar por ejemplo Accept): mismo modelo, otro punto del camino.
 
 ### Ejercicio 5
 
@@ -765,18 +787,24 @@ Definí la receta `college_recipe` para los modelos regularizados: `Apps ~ .` so
 
 ```{r}
 college_recipe <- recipe(Apps ~ ., data = college_train) %>% 
-  step_dummy(Private) %>% # convierte las categoricas a dummies
-  step_zv(all_predictors()) %>% #elimina predictores de varianza cero
-  step_normalize(all_numeric_predictors()) # normaliza los predictores numéricos
-```
+  step_dummy(all_nominal_predictors()) %>% # convierte las categoricas a dummies
+  # step_zv(all_predictors()) %>% # elimina predictores de varianza cero
+  step_normalize(all_predictors()) # normaliza los predictores numéricos
 
-Es necesario normalizar para ridge y lasso porque la penalización depende de los coeficientes: si los predictores están en escalas muy diferentes, la penalización puede afectarlos de manera desigual.
+college_recipe
+```
+-s. Es necesario normalizar para ridge y lasso porque la penalización depende de los coeficientes: si los predictores están en escalas muy diferentes, la penalización puede afectarlos de manera desigual.
+
+Porque ridge y lasso no son invariantes a la escala (Parte 4): la penalidad castiga a todos los coeficientes por igual, y sin normalizar el castigo efectivo dependería de las unidades de cada variable (acá conviven proporciones, dólares y conteos de decenas de miles). En los Ejercicios 3 y 4 nos salvó que `glmnet` estandariza por defecto; hacerlo explícito en la receta documenta la decisión, no depende del motor, y la misma receta sirve para KNN (Ejercicio 8), que también la necesita.
+
 
 ### Ejercicio 6
 
 Ahora sí: ajustá **ridge** con la receta del Ejercicio 5, eligiendo $\lambda$ con validación cruzada de 5 particiones y una grilla regular de 50 valores. Usá la información del `autoplot()` del Ejercicio 4 para definir el rango de la grilla (por ejemplo `penalty(range = c(-5, 3))`). Reportá el RMSE en el conjunto de testeo con `last_fit()`.
 
 ```{r}
+set.seed(1234)
+
 lambda_grid <- grid_regular(
   penalty(range = c(-5, 3)),
   levels = 50) # Crea una grilla de 50 valores candidatos para lambda, entre 10^-5 y 10^3
@@ -791,10 +819,16 @@ ridge_wf <- workflow() %>%
   add_recipe(college_recipe) %>%
   add_model(ridge_spec) # Combina la receta de preprocesamiento y el modelo ridge
 
-ridge_tuned <- tune_grid(
+ridge_tune <- tune_grid(
   ridge_wf,
   resamples = college_folds,
   grid = lambda_grid) # Evalúa los 50 valores de lambda mediante validación cruzada
+
+autoplot(ridge_tune)
+```
+
+```{r, eval=FALSE, include=FALSE}
+# -s.
 
 mejor_lambda <- select_best(ridge_tuned, metric = "rmse") # Selecciona el lambda con menor RMSE promedio en validación cruzada
 
@@ -807,22 +841,106 @@ ridge_test <- last_fit(
 collect_metrics(ridge_test) # Muestra el RMSE y el R² obtenidos en el conjunto de test
 ```
 
+Otras formas de definir la grilla, para experimentar:
+```{r}
+# Por defecto, penalty() usa range = c(-10, 0) en escala log10
+ridge_grid <- grid_regular(penalty(), levels = 50)
+
+# En la escala original, en base a la exploración con autoplot
+ridge_grid <- grid_regular(
+    penalty(range = c(0.1, 1000), trans = NULL),
+    levels = 50
+)
+
+# Aleatoria en vez de regular
+ridge_grid <- grid_random(penalty(range = c(-5, 3)), size = 100)
+```
+
+```{r}
+ridge_final <- finalize_workflow(
+    ridge_wf,
+    select_best(ridge_tune, metric = "rmse")
+)
+
+ridge_test <- last_fit(ridge_final, College_split)
+
+ridge_test %>% 
+    collect_metrics()
+```
+
+
 ### Ejercicio 7
 
 Repetí el ejercicio anterior con **lasso**. Además del RMSE de testeo, reportá cuántos coeficientes quedaron distintos de cero. ¿El lasso simplificó el modelo?
 
 ```{r}
-# Escribí tu solución acá
+lasso_spec <- linear_reg(penalty = tune(), mixture = 1) %>% 
+  set_engine("glmnet")
 
+lasso_college_wf <- workflow() %>%
+  add_recipe(college_recipe) %>%
+  add_model(lasso_spec) 
+
+lasso_college_tuned <- tune_grid(
+  lasso_college_wf,
+  resamples = college_folds,
+  grid = lambda_grid)
+
+lasso_college_final <- finalize_workflow(
+  lasso_college_wf, 
+  select_best(lasso_college_tuned, metric = "rmse")) 
+
+lasso_college_test <- last_fit(
+  lasso_college_final,
+  College_split) 
+
+collect_metrics(lasso_college_test) 
 ```
+
+```{r}
+lasso_college_test %>% 
+    extract_workflow() %>% 
+    extract_fit_parsnip() %>% 
+    tidy() %>% 
+    filter(term != "(Intercept)") %>% 
+    count(sobrevive = estimate != 0)
+```
+Con el $\lambda$ de menor RMSE el lasso suele anular pocos coeficientes en estos datos (el óptimo queda en una zona de penalización suave). Si se usa la regla 1-SE (`select_by_one_std_err(desc(penalty), metric = "rmse")`) el modelo queda bastante más corto con casi el mismo error.
 
 ### Ejercicio 8
 
 Ajustá un modelo de **vecinos más cercanos**, eligiendo $k$ con validación cruzada. Usá la misma receta (KNN también necesita los predictores normalizados) y una grilla de $k$ entre 1 y 50. Reportá el RMSE de testeo.
 
 ```{r}
-# Escribí tu solución acá
+knn_spec <- nearest_neighbor(
+  neighbors = tune()
+) %>%
+  set_engine("kknn") %>% 
+  set_mode("regression") # define el modelo
 
+knn_grid <- grid_regular(neighbors(range = c(1, 50)), levels = 50) # creamos la grilla
+
+knn_wf <- workflow() %>%
+  add_recipe(college_recipe) %>%
+  add_model(knn_spec) # workflow
+
+knn_tune <- tune_grid(
+  knn_wf,
+  resamples = college_folds,
+  grid = knn_grid) # validacion cruzada
+
+autoplot(knn_tune)
+```
+```{r}
+knn_final <- finalize_workflow(
+    knn_wf,
+    select_best(knn_tune, metric = "rmse")
+)
+
+knn_test <- last_fit(knn_final, College_split)
+
+knn_test %>% 
+    collect_metrics()
 ```
 
 ### Ejercicio 9
@@ -830,15 +948,46 @@ Ajustá un modelo de **vecinos más cercanos**, eligiendo $k$ con validación cr
 Armá una tabla con el RMSE de testeo de los cuatro modelos (MCO, ridge, lasso, KNN) y comentá: ¿con cuánta precisión podemos predecir el número de aplicaciones? ¿Hay un modelo claramente mejor? ¿La diferencia entre los modelos lineales es grande?
 
 ```{r}
-# Escribí tu solución acá
-
+bind_rows(
+    mco = mod_fit |>
+        augment(new_data = college_test) |>
+        rmse(truth = Apps, estimate = .pred),
+    ridge = collect_metrics(ridge_test),
+    lasso = collect_metrics(lasso_college_test),
+    knn = collect_metrics(knn_test),
+    .id = "modelo"
+) |>
+    filter(.metric == "rmse") |>
+    select(modelo, RMSE = .estimate) |>
+    arrange(RMSE)
 ```
+Los tres modelos lineales quedan muy parecidos entre sí (con $n \gg p$ y señal fuerte, la regularización aporta poco sobre MCO) y KNN queda claramente atrás: con 17 predictores la distancia euclídea sufre la maldición de la dimensionalidad y los “vecinos más cercanos” dejan de ser realmente cercanos. El RMSE ronda las ~1000–1500 aplicaciones: nada despreciable, pero razonable frente a una variable que va de decenas a 48.000. Acá no hay un ganador claro; el modelo lineal simple es difícil de vencer.
 
 ### Ejercicio 10
 
 Para cerrar, volvemos al bootstrap de la Sección 0. La correlación muestral entre `Outstate` (matrícula para estudiantes de otros estados) y `Grad.Rate` (tasa de graduación) en `College` es positiva. Construí un intervalo de confianza percentil al 95% para esa correlación usando `boot()` con 5000 réplicas, y graficá la distribución bootstrap. ¿El intervalo es simétrico alrededor de la estimación puntual?
 
 ```{r}
-# Escribí tu solución acá
+theta_cor <- function(d, i) {
+    cor(d$Outstate[i], d$Grad.Rate[i])
+}
 
+set.seed(1234)
+cor_college <- boot(data = College, statistic = theta_cor, R = 5000)
+cor_college
 ```
+```{r}
+boot.ci(cor_college, conf = 0.95, type = "perc")
+```
+```{r}
+data.frame(theta = cor_college$t) |>
+    ggplot(aes(x = theta)) +
+    geom_histogram(bins = 40, fill = "#299899", color = "white") +
+    geom_vline(xintercept = cor_college$t0, linetype = "dashed") +
+    labs(
+        x = expression(hat(theta)^"*"),
+        y = "Cantidad de réplicas",
+        title = "Distribución bootstrap de cor(Outstate, Grad.Rate)"
+    )
+```
+Con $n = 777$ la distribución bootstrap es mucho más concentrada y simétrica que la del ejemplo de las 15 escuelas de derecho: el intervalo queda casi simétrico alrededor de la estimación puntual. La asimetría del bootstrap es un fenómeno de muestras chicas (o de estadísticos cerca de una cota, como una correlación cerca de 1).
