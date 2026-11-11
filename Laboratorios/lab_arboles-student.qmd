@@ -1,0 +1,1088 @@
+---
+title: "Laboratorio: Árboles y bosques aleatorios"
+subtitle: "Aprendizaje Estadístico Supervisado 2026 | IESTA - Udelar"
+author: "Tu nombre"
+date: '2026-11-03'
+quarto-required: ">=1.3.0"
+lang: es
+format:
+    html:
+        code-fold: true
+        code-summary: "Ver el código"
+        toc: true
+        toc-depth: 3
+        page-layout: full
+        embed-resources: true
+        self-contained-math: true
+execute:
+  warning: false
+  message: false
+params:
+  hide_answers: true
+
+---
+
+
+## Requisitos mínimos
+
+-   RStudio \>= 2023.12.1
+
+-   R \>= 4.4.0
+
+-   Quarto \>= 1.3.0
+
+#### Configuración del ambiente
+
+##### Instalación
+
+```{r}
+#| eval: false
+pkg <- c(
+    "tidyverse", # Manipulación de datos y gráficos (incluye ggplot2 y dplyr).
+    "tidymodels", # parsnip, rsample, yardstick, tune, workflowsets...
+    "ISLR2", # Datos del libro: Carseats, Boston y Caravan.
+    "rpart", # Motor de los árboles CART.
+    "rpart.plot", # Para dibujar los árboles de rpart.
+    "randomForest", # El bosque original de Breiman y Cutler.
+    "ranger", # Otra implementación de random forest, mucho más rápida.
+    "partykit", # Árboles de inferencia condicional y árboles con modelos (Parte 5).
+    "ppforest2", # Árboles y bosques de proyección, con integración a tidymodels (Parte 5).
+    "classbound" # Visualizar fronteras de decisión (Parte 5).
+)
+
+# Esto es necesario solamente una vez
+
+install.packages(pkg)
+```
+
+##### Carga de paquetes en la sesión
+
+```{r}
+library(tidyverse)
+library(tidymodels)
+library(ISLR2)
+library(rpart.plot)
+library(ppforest2)
+library(classbound)
+```
+
+`randomForest` y `ranger` no hace falta cargarlos: `parsnip` los llama como motores. `partykit` se carga en la Parte 5.
+
+
+📖 Referencias:
+
+-   [ISLR cap. 8: Tree-Based Methods](https://www.statlearning.com/): 8.1 árboles, 8.2 bagging y random forest, 8.3 el lab del libro.
+-   [Tidy Modeling with R](https://www.tmwr.org): [cap. 10: Resampling](https://www.tmwr.org/resampling), [cap. 12: Model tuning](https://www.tmwr.org/tuning), [cap. 13: Grid search](https://www.tmwr.org/grid-search), [cap. 15: Workflow sets](https://www.tmwr.org/workflow-sets).
+-   `parsnip`: [`decision_tree()` con motor `rpart`](https://parsnip.tidymodels.org/reference/details_decision_tree_rpart.html), [`rand_forest()` con motor `ranger`](https://parsnip.tidymodels.org/reference/details_rand_forest_ranger.html) y [con motor `randomForest`](https://parsnip.tidymodels.org/reference/details_rand_forest_randomForest.html). Ahí está la tabla que traduce los nombres de `parsnip` a los de cada motor.
+-   [Viñeta de `rpart`](https://cran.r-project.org/web/packages/rpart/vignettes/longintro.pdf): la referencia sobre cómo CART construye y poda.
+-   [`ranger`](https://imbs-hl.github.io/ranger/reference/ranger.html), [`ppforest2`](https://andres-vidal.github.io/ppforest2-r/), [`classbound`](https://natydasilva.github.io/classbound/).
+-   Un post de Julia Silge para ver un tuneo de bosque: [Tuning random forest hyperparameters](https://juliasilge.com/blog/sf-trees-random-tuning/).
+
+### Los datos
+
+| Datos | Paquete | Problema | Respuesta | Partes |
+|---|---|---|---|---|
+| `Carseats` | `ISLR2` | clasificación | `High`: ventas altas (`Sales > 8`) | 1, 2, 5 |
+| `Boston` | `ISLR2` | regresión | `medv`: valor mediano de las viviendas | 3, 5 |
+| `Caravan` | `ISLR2` | clasificación desbalanceada | `Purchase`: compra un seguro (6% de sí) | 4 |
+| `crab` | `ppforest2` | clasificación, 4 clases | `Type`: especie × sexo del cangrejo | 5 |
+
+```{mermaid}
+flowchart LR
+  Z["<b>Parte 0</b><br/>los datos<br/>repaso"] --> A["<b>Partes 1 y 2</b><br/>CART<br/>rpart · Carseats"]
+  A --> B["<b>Parte 3</b><br/>bagging y random forest<br/>ranger · randomForest · Boston"]
+  B --> C["<b>Parte 4</b><br/>clases desbalanceadas<br/>umbral · BRF · WRF · Caravan"]
+  B --> D["<b>Parte 5</b><br/>extensiones<br/>ctree · MOB · QRF · PPforest · classbound"]
+```
+
+## Parte 0: Los datos
+
+Si llegaste a mirar los datos con el documento previo, acá están las respuestas a los "para mirar".
+
+### `Carseats`: ¿qué proporción tiene ventas altas y qué variables son categóricas?
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+carseats <- as_tibble(Carseats) |>
+    mutate(High = factor(if_else(Sales > 8, "Yes", "No"), levels = c("Yes", "No"))) |>
+    select(-Sales)
+
+carseats |>
+    count(High) |>
+    mutate(prop = n / sum(n))
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+carseats |>
+    select(where(is.factor)) |>
+    map(levels)
+```
+
+Un 41% de las tiendas tiene ventas altas: hay desbalance, pero nada comparado con `Caravan`. Tres predictores son categóricos (`ShelveLoc`, `Urban`, `US`) y el árbol los va a usar tal cual, sin variables dummies. Es una de las ventajas de los árboles.
+
+¿Qué predictores podrían servir? Los candidatos obvios son el precio, la publicidad y la ubicación en la góndola. Una mirada rápida:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+carseats |>
+    group_by(High) |>
+    summarise(precio_mediano = median(Price), publicidad_mediana = median(Advertising), edad_mediana = median(Age))
+
+carseats |>
+    count(ShelveLoc, High) |>
+    group_by(ShelveLoc) |>
+    mutate(prop = round(n / sum(n), 2))
+```
+
+Las tiendas con ventas altas venden más barato, hacen más publicidad y están en zonas más jóvenes, y la proporción de ventas altas crece mucho de `Bad` a `Good` en la góndola. El árbol de la Parte 1 corta primero por `ShelveLoc` y `Price`; en 2.5 van a ver que `Advertising` le disputa la raíz.
+
+### `Boston`: ¿`medv` es lineal en `rm` y en `lstat`?
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+#| fig-width: 10
+#| fig-height: 4.5
+Boston |>
+    pivot_longer(c(rm, lstat), names_to = "variable", values_to = "valor") |>
+    ggplot(aes(x = valor, y = medv)) +
+    geom_point(alpha = 0.4) +
+    geom_smooth(method = "lm", se = FALSE, color = "#88398A") +
+    facet_wrap(~variable, scales = "free_x") +
+    labs(x = NULL, y = "medv")
+```
+
+Ninguna de las dos. Con `rm` el precio despega recién a partir de 6 o 7 habitaciones, y con `lstat` cae de forma convexa y se topa con el techo de 50 (los valores están censurados). Una recta se queda corta en las dos puntas; un árbol aproxima estas curvas con escalones, y el árbol con modelos de 5.2 con una recta distinta por hoja.
+
+Para una primera idea de qué predictores importan alcanza con las correlaciones con `medv`:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+cor(Boston)[, "medv"] |>
+    sort(decreasing = TRUE) |>
+    round(2)
+```
+
+`lstat` y `rm` son las más asociadas, seguidas de lejos por `ptratio`, `indus` y `tax`. La correlación sólo ve relaciones lineales. La importancia del bosque en 3.6 llega a un ranking parecido sin esa restricción.
+
+### `Caravan`: ¿qué accuracy tiene el modelo que siempre dice `No`?
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+Caravan |>
+    count(Purchase) |>
+    mutate(prop = n / sum(n))
+```
+
+El 94%. Cualquier accuracy de la Parte 4 hay que compararla con ese número; por eso ahí la accuracy no sirve como métrica.
+
+### `crab`: ¿se separan las clases con cortes paralelos a los ejes?
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+data(crab, package = "ppforest2")
+
+ggplot(crab, aes(x = FL, y = RW, color = Type)) +
+    geom_point(size = 2, alpha = 0.8) +
+    labs(x = "Largo del lóbulo frontal (FL)", y = "Ancho trasero (RW)")
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+crab |>
+    select(-Type) |>
+    cor() |>
+    round(2)
+```
+
+No: las cuatro clases son bandas diagonales angostas, y cualquier corte vertical u horizontal deja mezcla. Las cinco medidas tienen correlación de 0.9 o más entre sí (y `RW` es la menos correlacionada con el resto), porque todas miden "tamaño"; lo que distingue a las clases es la forma, es decir, cocientes entre medidas. Los árboles de proyección de la Parte 5.4 trabajan con esas combinaciones.
+
+## Parte 1: Árbol de clasificación con `Carseats` (guiada)
+
+Un árbol de clasificación con `rpart` sobre `Carseats`: es la sección 8.3.1 del ISLR pero con a `tidymodels`. Vamos a predecir si una tienda tiene ventas altas (`High`), definida como `Sales > 8`. `Sales` se sacó porque determina a `High`. Usamos el objeto `carseats` armado en la Parte 0 y partimos los datos:
+
+```{r}
+#| code-fold: false
+set.seed(1234)
+carseats_split <- initial_split(carseats, prop = 3 / 4, strata = High)
+carseats_train <- training(carseats_split)
+carseats_test <- testing(carseats_split)
+```
+
+El nivel `"Yes"` va primero a propósito: `yardstick` toma el primer nivel como el evento de interés (`sens()`, `roc_auc()`, etc.).
+
+La especificación del modelo es la misma de siempre: tipo de modelo, motor, modo.
+
+```{r}
+#| code-fold: false
+arbol_spec <- decision_tree() |>
+    set_engine("rpart") |>
+    set_mode("classification")
+
+arbol_fit <- arbol_spec |>
+    fit(High ~ ., data = carseats_train)
+
+arbol_fit
+```
+
+`extract_fit_engine()` devuelve el objeto `rpart` de adentro, y sobre ese objeto vale todo lo que sabe `rpart`: `rpart.plot()`, `printcp()`, `plotcp()`, `prune()`.
+
+```{r}
+#| code-fold: false
+#| fig-width: 10
+#| fig-height: 6
+arbol_fit |>
+    extract_fit_engine() |>
+    rpart.plot(roundint = FALSE)
+```
+
+Las métricas en el conjunto de test, con `augment()` (como en los labs anteriores):
+
+```{r}
+#| code-fold: false
+#| attr-output: '.details summary="Resultado"'
+augment(arbol_fit, new_data = carseats_test) |>
+    conf_mat(truth = High, estimate = .pred_class) -> matris
+
+augment(arbol_fit, new_data = carseats_test) |>
+    accuracy(truth = High, estimate = .pred_class)
+```
+
+Con eso alcanza para arrancar. El resto del lab es tuyo.
+
+## Parte 2: Más sobre CART: Carseats
+
+📖 [ISLR 8.1](https://www.statlearning.com/) para la construcción y la poda por costo-complejidad; [viñeta de `rpart`](https://cran.r-project.org/web/packages/rpart/vignettes/longintro.pdf), secciones 3 y 4, para lo que hace `rpart` por adentro; [`details_decision_tree_rpart`](https://parsnip.tidymodels.org/reference/details_decision_tree_rpart.html) para la traducción de argumentos.
+
+### Ejercicio 2.1: el árbol máximo
+
+Ajustá el árbol más grande que puedas sobre `carseats_train`: `cost_complexity = 0`, `min_n = 2` y `tree_depth = 30` (el máximo que admite `rpart`). Antes mirá `?rpart.control` y encontrá a qué argumentos de `rpart` corresponden esos tres (`cp`, `minsplit`, `maxdepth`). Después:
+
+-   Contá cuántas hojas tiene (pista: `extract_fit_engine()` y la columna `var` de `$frame`).
+-   Dibujalo.
+-   Compará la accuracy en entrenamiento y en test. ¿Qué está pasando?
+
+::: {.callout-note collapse="true" title="Solución"}
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+arbol_max <- decision_tree(cost_complexity = 0, min_n = 2, tree_depth = 30) |>
+    set_engine("rpart") |>
+    set_mode("classification") |>
+    fit(High ~ ., data = carseats_train)
+
+# Cada fila de $frame es un nodo; las hojas tienen var == "<leaf>"
+arbol_max |>
+    extract_fit_engine() |>
+    pluck("frame") |>
+    count(hoja = var == "<leaf>")
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+#| fig-width: 16
+#| fig-height: 8
+arbol_max |>
+    extract_fit_engine() |>
+    rpart.plot(roundint = FALSE)
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+bind_rows(
+    entrenamiento = augment(arbol_max, carseats_train) |> accuracy(High, .pred_class),
+    test = augment(arbol_max, carseats_test) |> accuracy(High, .pred_class),
+    .id = "conjunto"
+)
+```
+
+El árbol crece hasta que cada hoja es pura: accuracy perfecta en entrenamiento y bastante peor en test. Es el sobreajuste que vimos, y es el árbol $T_0$ que CART poda después. En `rpart.control`, `cp` es `cost_complexity`, `minsplit` es `min_n` y `maxdepth` es `tree_depth`.
+
+:::
+
+### Ejercicio 2.2: La secuencia de la poda `rpart`
+
+Al ajustar, `rpart` ya construyó la secuencia de subárboles anidados $T_{\alpha}$ y estimó el error de cada uno por validación cruzada (10 particiones por defecto, argumento `xval`). Todo está en `$cptable` del objeto `rpart`.
+
+-   Extraé la `cptable` del árbol máximo y graficala con `plotcp()`.
+-   ¿Qué son `rel error`, `xerror` y `xstd`? (viñeta de `rpart`, sección 4).
+-   Elegí un `cp` con la regla de un desvío estándar y podá el árbol con `rpart::prune()`. ¿Cuántas hojas quedan?
+
+::: {.callout-note collapse="true" title="Solución"}
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+cptable <- arbol_max |>
+    extract_fit_engine() |>
+    pluck("cptable") |>
+    as_tibble()
+
+cptable
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+arbol_max |>
+    extract_fit_engine() |>
+    plotcp()
+```
+
+`rel error` es el error de entrenamiento relativo al nodo raíz (siempre baja al agregar cortes), `xerror` es la estimación por validación cruzada de ese error relativo, y `xstd` su desvío estándar. La regla 1-SE toma el árbol más chico cuyo `xerror` esté a menos de un `xstd` del mínimo:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+umbral <- cptable |>
+    slice_min(xerror, n = 1, with_ties = FALSE) |>
+    mutate(umbral = xerror + xstd) |>
+    pull(umbral)
+
+cp_1se <- cptable |>
+    filter(xerror <= umbral) |>
+    slice_max(CP, n = 1) |> # el más chico que cumple = el de mayor CP
+    pull(CP)
+
+arbol_podado <- arbol_max |>
+    extract_fit_engine() |>
+    rpart::prune(cp = cp_1se)
+
+c(cp_1se = cp_1se, hojas = sum(arbol_podado$frame$var == "<leaf>"))
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+#| fig-width: 10
+#| fig-height: 6
+rpart.plot(arbol_podado, roundint = FALSE)
+```
+
+:::
+
+### Ejercicio 2.3: podar con `tidymodels`
+
+Repetí la elección del `cp` pero con la maquinaria de `tune`: `cost_complexity = tune()` (sumá `tree_depth` y `min_n` si querés), validación cruzada de 5 particiones estratificadas y una grilla regular.
+
+-   Mirá `autoplot()` del resultado.
+-   Elegí con `select_best()` y con `select_by_one_std_err()`. ¿Dan lo mismo?
+-   Finalizá el workflow y evaluá una sola vez en test con `last_fit()`.
+
+📖 [TMwR cap. 13](https://www.tmwr.org/grid-search). Ojo que `dials::cost_complexity()` tiene rango por defecto en escala $\log_{10}$, de $10^{-10}$ a $10^{-1}$.
+
+::: {.callout-note collapse="true" title="Solución"}
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+arbol_tune_spec <- decision_tree(cost_complexity = tune(), min_n = tune()) |>
+    set_engine("rpart") |>
+    set_mode("classification")
+
+arbol_wf <- workflow() |>
+    add_formula(High ~ .) |>
+    add_model(arbol_tune_spec)
+
+set.seed(1234)
+carseats_folds <- vfold_cv(carseats_train, v = 5, strata = High)
+
+arbol_grid <- grid_regular(
+    cost_complexity(range = c(-4, -1)),
+    min_n(range = c(2, 40)),
+    levels = c(cost_complexity = 10, min_n = 4)
+)
+
+arbol_tune <- tune_grid(
+    arbol_wf,
+    resamples = carseats_folds,
+    grid = arbol_grid
+)
+
+autoplot(arbol_tune)
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+bind_rows(
+    mejor = select_best(arbol_tune, metric = "roc_auc"),
+    un_se = select_by_one_std_err(arbol_tune, desc(cost_complexity), metric = "roc_auc"),
+    .id = "regla"
+)
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+arbol_final <- finalize_workflow(
+    arbol_wf,
+    select_by_one_std_err(arbol_tune, desc(cost_complexity), metric = "roc_auc")
+)
+
+arbol_test <- last_fit(arbol_final, carseats_split)
+
+collect_metrics(arbol_test)
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+#| fig-width: 10
+#| fig-height: 6
+arbol_test |>
+    extract_fit_engine() |>
+    rpart.plot(roundint = FALSE)
+```
+
+Las dos rutas (la `cptable` de `rpart` y `tune_grid()`) hacen lo mismo: validación cruzada sobre la secuencia de costo-complejidad. Las particiones son distintas y la grilla también, así que el `cp` elegido no tiene por qué coincidir exactamente; sí deberían dar árboles de tamaño parecido. La ventaja de `tune` es que la misma sintaxis sirve para cualquier modelo y cualquier hiperparámetro.
+
+:::
+
+### Ejercicio 2.4: Gini o entropía
+
+`rpart` usa el índice de Gini por defecto. Cambiá el criterio a entropía pasando `parms = list(split = "information")` por `set_engine()` (leé el argumento `parms` en `?rpart`). Ajustá el árbol por defecto con los dos criterios y compará: ¿cambia el primer corte? ¿la cantidad de hojas? ¿la accuracy en test?
+
+::: {.callout-note collapse="true" title="Solución"}
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+arbol_entropia <- decision_tree() |>
+    set_engine("rpart", parms = list(split = "information")) |>
+    set_mode("classification") |>
+    fit(High ~ ., data = carseats_train)
+
+resumen_arbol <- function(fit) {
+    eng <- extract_fit_engine(fit)
+    tibble(
+        primer_corte = eng$frame$var[1],
+        hojas = sum(eng$frame$var == "<leaf>"),
+        accuracy_test = augment(fit, carseats_test) |>
+            accuracy(High, .pred_class) |>
+            pull(.estimate)
+    )
+}
+
+bind_rows(
+    gini = resumen_arbol(arbol_fit),
+    entropia = resumen_arbol(arbol_entropia),
+    .id = "criterio"
+)
+```
+
+Las dos medidas de impureza son muy parecidas (ambas son máximas en nodos mitad y mitad, y ambas prefieren nodos puros). En la práctica suelen elegir el mismo primer corte y árboles casi iguales; las diferencias aparecen en cortes de más abajo, donde hay pocos datos.
+
+:::
+
+### Ejercicio 2.5: inestabilidad
+
+Los árboles son inestables: cambios chicos en los datos cambian el árbol. Sorteá 5 remuestras bootstrap de `carseats_train` con `bootstraps()`, ajustá el árbol por defecto en cada una y anotá las variables de los tres primeros cortes y la cantidad de hojas. ¿Qué tan parecidos son los cinco árboles? Guardá la respuesta: es la motivación de la Parte 3.
+
+::: {.callout-note collapse="true" title="Solución"}
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+set.seed(1234)
+remuestras <- bootstraps(carseats_train, times = 5)
+
+remuestras |>
+    mutate(
+        arbol = map(splits, \(s) fit(arbol_spec, High ~ ., data = analysis(s))),
+        frame = map(arbol, \(a) extract_fit_engine(a)$frame),
+        cortes = map_chr(frame, \(f) paste(head(f$var[f$var != "<leaf>"], 3), collapse = " > ")),
+        hojas = map_int(frame, \(f) sum(f$var == "<leaf>"))
+    ) |>
+    select(id, cortes, hojas)
+```
+
+Ni siquiera el primer corte es estable: en varias remuestras la raíz pasa de `ShelveLoc` a `Advertising`, los cortes siguientes cambian de orden y el tamaño va de 6 a 12 hojas. Cada árbol tiene mucha varianza; promediar muchos de ellos es la idea de bagging.
+
+:::
+
+## Parte 3: bagging y bosques aleatorios (Boston)
+
+
+📖 [ISLR 8.2.1 y 8.2.2](https://www.statlearning.com/) y el lab 8.3.3; [`details_rand_forest_ranger`](https://parsnip.tidymodels.org/reference/details_rand_forest_ranger.html) y [`?ranger`](https://imbs-hl.github.io/ranger/reference/ranger.html).
+
+Ahora regresión: la mediana del valor de las viviendas (`medv`) de 506 barrios de Boston. 
+
+```{r}
+#| code-fold: false
+set.seed(1234)
+boston_split <- initial_split(Boston, prop = 3 / 4)
+boston_train <- training(boston_split)
+boston_test <- testing(boston_split)
+```
+
+### Ejercicio 3.1: la línea de base
+
+Ajustá un árbol de regresión por defecto sobre `boston_train`, dibujalo y reportá el RMSE en test.
+
+::: {.callout-note collapse="true" title="Solución"}
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+#| fig-width: 10
+#| fig-height: 6
+arbol_reg <- decision_tree() |>
+    set_engine("rpart") |>
+    set_mode("regression") |>
+    fit(medv ~ ., data = boston_train)
+
+arbol_reg |>
+    extract_fit_engine() |>
+    rpart.plot(roundint = FALSE)
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+rmse_arbol <- augment(arbol_reg, boston_test) |>
+    rmse(truth = medv, estimate = .pred)
+
+rmse_arbol
+```
+
+:::
+
+### Ejercicio 3.2: bagging
+
+Bagging es un bosque en el que cada corte considera todas las variables. Ajustalo con `rand_forest(mtry = .cols(), trees = 500)` y motor `ranger` (buscá qué hace `.cols()` en [la ayuda de descriptores de `parsnip`](https://parsnip.tidymodels.org/reference/descriptors.html)). Reportá el RMSE en test y comparalo con el del árbol. Fijá una semilla antes de ajustar.
+
+::: {.callout-note collapse="true" title="Solución"}
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+set.seed(1234)
+bagging_fit <- rand_forest(mtry = .cols(), trees = 500) |>
+    set_engine("ranger") |>
+    set_mode("regression") |>
+    fit(medv ~ ., data = boston_train)
+
+# ranger guarda el mtry efectivo que usó
+extract_fit_engine(bagging_fit)$mtry
+
+rmse_bagging <- augment(bagging_fit, boston_test) |>
+    rmse(truth = medv, estimate = .pred)
+
+rmse_bagging
+```
+
+`.cols()` es un descriptor: se evalúa en el momento del ajuste y vale la cantidad de predictores. Con `mtry = p` el bosque es bagging puro. El RMSE cae mucho respecto al árbol solo: promediar 500 árboles sin podar reduce la varianza.
+
+:::
+
+### Ejercicio 3.3: random forest
+
+Ahora el bosque por defecto. Confirmá en la documentación de `parsnip` o de `ranger` cuánto vale `mtry` por defecto en regresión, ajustá y reportá el RMSE en test. ¿Mejoró respecto a bagging?
+
+::: {.callout-note collapse="true" title="Solución"}
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+set.seed(1234)
+bosque_fit <- rand_forest(trees = 500) |>
+    set_engine("ranger") |>
+    set_mode("regression") |>
+    fit(medv ~ ., data = boston_train)
+
+extract_fit_engine(bosque_fit)$mtry
+
+rmse_bosque <- augment(bosque_fit, boston_test) |>
+    rmse(truth = medv, estimate = .pred)
+
+rmse_bosque
+```
+
+Ojo con los defaults: `ranger` usa `mtry = floor(sqrt(p))` en los dos modos ($p = 12$, así que 3), mientras que `randomForest` usa `p/3` en regresión (4) y `sqrt(p)` en clasificación. El bosque mejora a bagging, aunque bastante menos de lo que bagging mejoró al árbol; el próximo ejercicio muestra por qué.
+
+:::
+
+### Ejercicio 3.4: Sensibilidad de `mtry`
+
+Tuneá `mtry` de 1 a 12 (con `trees = 300` para que sea rápido) con validación cruzada de 5 particiones y graficá el RMSE estimado contra `mtry`. ¿Dónde queda bagging en ese gráfico? ¿Y el valor por defecto? La figura 8.10 del ISLR hace lo mismo con el error de test.
+
+::: {.callout-note collapse="true" title="Solución"}
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+bosque_tune_spec <- rand_forest(mtry = tune(), trees = 300) |>
+    set_engine("ranger") |>
+    set_mode("regression")
+
+set.seed(1234)
+boston_folds <- vfold_cv(boston_train, v = 5)
+
+bosque_tune <- tune_grid(
+    workflow(medv ~ ., bosque_tune_spec),
+    resamples = boston_folds,
+    grid = tibble(mtry = 1:12)
+)
+
+collect_metrics(bosque_tune) |>
+    filter(.metric == "rmse") |>
+    ggplot(aes(x = mtry, y = mean)) +
+    geom_errorbar(aes(ymin = mean - std_err, ymax = mean + std_err), width = 0.2, alpha = 0.5) +
+    geom_line() +
+    geom_point(size = 2) +
+    scale_x_continuous(breaks = 1:12) +
+    labs(x = "mtry (variables candidatas por corte)", y = "RMSE estimado por CV")
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+show_best(bosque_tune, metric = "rmse", n = 3)
+```
+
+`mtry = 12` es bagging y `mtry = 3` el default de `ranger`. El error cae rápido al pasar de 1 a 4 o 5 variables y después queda plano, con bagging apenas por encima del mínimo: en Boston la señal está concentrada en pocas variables (`rm`, `lstat`), así que descorrelacionar los árboles ayuda poco. El patrón de la figura 8.10 (un mínimo claro en un `mtry` intermedio) depende de los datos.
+
+:::
+
+### Ejercicio 3.5: el error OOB
+
+Cada árbol se entrena con una muestra bootstrap, así que cada observación queda fuera (*out-of-bag*) de aproximadamente un tercio de los árboles, y eso da una estimación del error sin validación cruzada. Ajustá el bosque con motor `randomForest` y extraé el vector `$mse` del objeto (error OOB acumulado a medida que se agregan árboles).
+
+-   Graficá $\sqrt{mse}$ contra la cantidad de árboles.
+-   Compará el OOB final con el RMSE de test del 3.3 y con la estimación de CV del 3.4.
+-   ¿Hace falta validación cruzada para elegir la cantidad de árboles?
+
+::: {.callout-note collapse="true" title="Solución"}
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+set.seed(1234)
+bosque_rf_fit <- rand_forest(trees = 500) |>
+    set_engine("randomForest") |>
+    set_mode("regression") |>
+    fit(medv ~ ., data = boston_train)
+
+oob <- tibble(
+    arboles = 1:500,
+    rmse_oob = sqrt(extract_fit_engine(bosque_rf_fit)$mse)
+)
+
+ggplot(oob, aes(x = arboles, y = rmse_oob)) +
+    geom_line() +
+    labs(x = "Cantidad de árboles", y = "RMSE out-of-bag")
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+tibble(
+    oob_500_arboles = tail(oob$rmse_oob, 1),
+    test_ranger = rmse_bosque$.estimate,
+    cv_mtry4 = collect_metrics(bosque_tune) |>
+        filter(.metric == "rmse", mtry == 4) |>
+        pull(mean)
+)
+```
+
+El error OOB baja rápido y se estabiliza antes de los 100 árboles; agregar más no sobreajusta, sólo deja de mejorar. OOB, CV y test dan números del mismo orden (la comparación es con `mtry = 4`, el default de `randomForest` en regresión). Para la cantidad de árboles no hace falta CV: se mira la curva OOB y se elige un valor donde ya esté plana (con margen, porque los árboles son baratos).
+
+:::
+
+### Ejercicio 3.6: importancia de variables
+
+Hay dos medidas clásicas: la **de permutación** (cuánto empeora el error OOB al permutar la variable) y la **de impureza** (cuánto reduce la impureza, acumulado en todos los cortes). En `ranger` se piden con `importance = "permutation"` o `"impurity"`; en `randomForest`, con `importance = TRUE` salen las dos (`%IncMSE` e `IncNodePurity`). Calculá las dos, graficalas lado a lado (un `geom_col()` alcanza) y comentá si el ranking coincide. Leé en `?ranger` y en las slides qué mide cada una.
+
+::: {.callout-note collapse="true" title="Solución"}
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+#| fig-width: 10
+#| fig-height: 5
+importancia <- function(tipo) {
+    set.seed(1234)
+    rand_forest(trees = 500) |>
+        set_engine("ranger", importance = tipo) |>
+        set_mode("regression") |>
+        fit(medv ~ ., data = boston_train) |>
+        extract_fit_engine() |>
+        ranger::importance() |>
+        enframe(name = "variable", value = "importancia")
+}
+
+bind_rows(
+    permutacion = importancia("permutation"),
+    impureza = importancia("impurity"),
+    .id = "medida"
+) |>
+    ggplot(aes(x = importancia, y = reorder(variable, importancia))) +
+    geom_col(fill = "#88398A") +
+    facet_wrap(~medida, scales = "free_x") +
+    labs(x = "Importancia", y = NULL)
+```
+
+Las dos medidas coinciden en lo importante (`rm` y `lstat` adelante por lejos, aunque cambian el orden entre ellas) y difieren en el resto. La de impureza favorece variables continuas con muchos puntos de corte posibles; la de permutación es más cara pero más honesta, y es la que vieron en las slides como $VI_j$.
+
+:::
+
+## Parte 4: clases desbalanceadas (Caravan)
+
+📖 Slides "Random forest, datos desbalanceados" (WRF y BRF); [ISLR 4.7.6](https://www.statlearning.com/) presenta `Caravan` y el ejercicio 8.4.11 lo usa con árboles; [`?ranger`](https://imbs-hl.github.io/ranger/reference/ranger.html) (argumentos `sample.fraction`, `class.weights`, `replace`) y `?randomForest` (`classwt`, `cutoff`, `strata`, `sampsize`).
+
+`Caravan`: 5822 clientes de una aseguradora, 85 variables sociodemográficas y de productos, y la respuesta `Purchase` (si compró un seguro para casas rodantes). Compra el 6%. Reordenamos los niveles para que `Yes` sea el evento:
+
+```{r}
+#| code-fold: false
+caravan <- as_tibble(Caravan) |>
+    mutate(Purchase = fct_relevel(Purchase, "Yes"))
+
+set.seed(1234)
+caravan_split <- initial_split(caravan, prop = 3 / 4, strata = Purchase)
+caravan_train <- training(caravan_split)
+caravan_test <- testing(caravan_split)
+```
+
+### Ejercicio 4.1: el bosque ingenuo
+
+Verificá la proporción de `Yes`. Ajustá un random forest por defecto (`ranger`, 500 árboles) y reportá sobre el test: matriz de confusión, accuracy, sensibilidad, especificidad, `roc_auc` y `pr_auc` (armá un `metric_set()` con todas). ¿Por qué la accuracy es alta y el modelo, inútil?
+
+::: {.callout-note collapse="true" title="Solución"}
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+caravan |>
+    count(Purchase) |>
+    mutate(prop = n / sum(n))
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+set.seed(1234)
+rf_caravan <- rand_forest(trees = 500) |>
+    set_engine("ranger") |>
+    set_mode("classification") |>
+    fit(Purchase ~ ., data = caravan_train)
+
+pred_rf <- augment(rf_caravan, caravan_test)
+
+conf_mat(pred_rf, truth = Purchase, estimate = .pred_class)
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+metricas <- metric_set(accuracy, sens, spec, roc_auc, pr_auc)
+
+metricas(pred_rf, truth = Purchase, estimate = .pred_class, .pred_Yes)
+```
+
+El bosque predice `No` para casi todos: la accuracy es la del modelo que siempre dice `No` (el 94% de la Parte 0), y la sensibilidad es cero o casi. Con voto mayoritario y un 6% de positivos, ninguna hoja llega a tener mayoría de `Yes`. El `roc_auc` muestra que las probabilidades sí ordenan algo; el problema está en cómo se convierten en clase.
+
+:::
+
+### Ejercicio 4.2: mover el umbral
+
+Las probabilidades `.pred_Yes` están ahí: lo que falla es el corte en 0.5. Con `roc_curve()` obtené sensibilidad y especificidad para cada umbral, dibujá la curva ROC (`autoplot()`) y elegí un umbral con el índice de Youden ($sens + spec - 1$). Recalculá la matriz de confusión con ese umbral.
+
+::: {.callout-note collapse="true" title="Solución"}
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+roc_rf <- roc_curve(pred_rf, truth = Purchase, .pred_Yes)
+
+autoplot(roc_rf)
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+umbral_youden <- roc_rf |>
+    mutate(youden = sensitivity + specificity - 1) |>
+    slice_max(youden, n = 1, with_ties = FALSE)
+
+umbral_youden
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+pred_umbral <- pred_rf |>
+    mutate(.pred_class = factor(
+        if_else(.pred_Yes >= umbral_youden$.threshold, "Yes", "No"),
+        levels = c("Yes", "No")
+    ))
+
+conf_mat(pred_umbral, truth = Purchase, estimate = .pred_class)
+```
+
+Con un umbral cerca de 0.05 o 0.06 el bosque pasa a detectar la mayoría de los compradores, a costa de muchos falsos positivos. Qué umbral conviene depende del costo de cada error, y eso no lo decide el algoritmo.
+
+:::
+
+### Ejercicio 4.3: bosque balanceado (BRF)
+
+En BRF cada árbol se entrena con una muestra bootstrap balanceada: la misma cantidad de `Yes` que de `No`. En `ranger` eso se logra con `replace = TRUE` y un `sample.fraction` distinto por clase (leé en `?ranger` en qué orden van las clases); en `randomForest`, con `strata` y `sampsize`. Ajustalo con uno de los dos motores y compará sensibilidad, especificidad y AUC con el bosque del 4.1.
+
+::: {.callout-note collapse="true" title="Solución"}
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# Fracción a muestrear de cada clase, en el orden de los niveles (Yes, No):
+# toda la clase minoritaria y la misma cantidad de la mayoritaria
+n_clase <- table(caravan_train$Purchase)
+fraccion <- as.numeric(min(n_clase) / n_clase)
+fraccion
+
+set.seed(1234)
+brf_caravan <- rand_forest(trees = 500) |>
+    set_engine("ranger", replace = TRUE, sample.fraction = fraccion) |>
+    set_mode("classification") |>
+    fit(Purchase ~ ., data = caravan_train)
+
+pred_brf <- augment(brf_caravan, caravan_test)
+
+conf_mat(pred_brf, truth = Purchase, estimate = .pred_class)
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+bind_rows(
+    rf = metricas(pred_rf, truth = Purchase, estimate = .pred_class, .pred_Yes),
+    brf = metricas(pred_brf, truth = Purchase, estimate = .pred_class, .pred_Yes),
+    .id = "modelo"
+) |>
+    select(modelo, .metric, .estimate) |>
+    pivot_wider(names_from = .metric, values_from = .estimate)
+```
+
+Con el mismo corte en 0.5, BRF ya detecta a la mayoría de los compradores: cada árbol ve la mitad de `Yes` y sus hojas tienen mayoría de `Yes` con frecuencia. El AUC también sube un poco: al equilibrar las muestras los árboles aprenden mejor la estructura de la clase chica. La alternativa con `randomForest` es `set_engine("randomForest", strata = ..., sampsize = c(n, n))`, aunque `strata` necesita el vector de la respuesta y es más cómodo llamar a `randomForest()` directo.
+
+:::
+
+### Ejercicio 4.4: bosque ponderado (WRF)
+
+La otra estrategia es ponderar las clases. Hay tres argumentos que suenan parecido y hacen cosas distintas: `class.weights` en `ranger`, y `classwt` y `cutoff` en `randomForest`. Probá al menos dos, mirá la matriz de confusión y explicá qué cambia y qué no. Pista: ¿el peso entra en el criterio de corte, en el voto final, o en ambos? La ayuda de cada paquete lo dice.
+
+::: {.callout-note collapse="true" title="Solución"}
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+set.seed(1234)
+wrf_ranger <- rand_forest(trees = 500) |>
+    set_engine("ranger", class.weights = c(10, 1)) |> # orden de los niveles: Yes, No
+    set_mode("classification") |>
+    fit(Purchase ~ ., data = caravan_train)
+
+pred_wrf_ranger <- augment(wrf_ranger, caravan_test)
+
+conf_mat(pred_wrf_ranger, truth = Purchase, estimate = .pred_class)
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+set.seed(1234)
+wrf_cutoff <- rand_forest(trees = 300) |>
+    set_engine("randomForest", cutoff = c(0.15, 0.85)) |> # orden de los niveles: Yes, No
+    set_mode("classification") |>
+    fit(Purchase ~ ., data = caravan_train)
+
+pred_wrf_cutoff <- augment(wrf_cutoff, caravan_test)
+
+conf_mat(pred_wrf_cutoff, truth = Purchase, estimate = .pred_class)
+```
+
+-   `class.weights` de `ranger` pondera las clases en el criterio de corte (y en el voto, pero `parsnip` ajusta un bosque de probabilidad y la clase sale del argmax de la probabilidad promedio). En la matriz de confusión casi no se nota: los cortes cambian, el voto no.
+-   `cutoff` de `randomForest` cambia la regla de decisión: gana la clase con mayor cociente entre proporción de votos y su cutoff. Con `cutoff = c(0.15, 0.85)` basta un 15% de votos para predecir `Yes`. Es el equivalente, dentro del bosque, de mover el umbral del 4.2.
+-   `classwt` de `randomForest` entra como prior en el criterio de Gini. La propia ayuda advierte que la implementación difiere del WRF de Chen, Liaw y Breiman (2004), que pondera los cortes y el voto en las hojas.
+
+:::
+
+### Ejercicio 4.5: ¿con cuál te quedás?
+
+Armá una tabla con sensibilidad, especificidad, `roc_auc` y `pr_auc` de todas las variantes (bosque por defecto, umbral de Youden, BRF, las ponderadas). Si el objetivo es contactar con una campaña, de presupuesto limitado, a los clientes más propensos a comprar, ¿qué métrica importa y qué modelo elegís?
+
+::: {.callout-note collapse="true" title="Solución"}
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+bind_rows(
+    rf_defecto = metricas(pred_rf, truth = Purchase, estimate = .pred_class, .pred_Yes),
+    rf_umbral = metricas(pred_umbral, truth = Purchase, estimate = .pred_class, .pred_Yes),
+    brf = metricas(pred_brf, truth = Purchase, estimate = .pred_class, .pred_Yes),
+    wrf_class_weights = metricas(pred_wrf_ranger, truth = Purchase, estimate = .pred_class, .pred_Yes),
+    wrf_cutoff = metricas(pred_wrf_cutoff, truth = Purchase, estimate = .pred_class, .pred_Yes),
+    .id = "modelo"
+) |>
+    filter(.metric != "accuracy") |>
+    select(modelo, .metric, .estimate) |>
+    pivot_wider(names_from = .metric, values_from = .estimate)
+```
+
+Para una campaña con presupuesto limitado lo que importa es el ordenamiento: contactar primero a los de mayor probabilidad. Eso lo miden `roc_auc` y sobre todo `pr_auc` (precisión entre los que contactás); la sensibilidad a un umbral fijo dice menos. BRF suele ganar en AUC porque los árboles aprenden mejor la clase minoritaria; después el umbral (cuántos contactar) lo fija el presupuesto. Mover el umbral o el `cutoff` no cambia el ordenamiento del bosque por defecto, sólo dónde se corta.
+
+:::
+
+## Parte 5: extensiones
+
+Cada extensión es independiente. Todas aparecen en las slides de "Variantes" y "Variantes de random forest".
+
+### 5.1 Árboles de inferencia condicional (`partykit::ctree`)
+
+CTREE (Hothorn, Hornik y Zeileis, 2006) elige la variable de corte con un test de independencia por permutaciones, y deja de cortar cuando ningún test rechaza (con corrección de Bonferroni). Ajustá `ctree(High ~ ., data = carseats_train)`, dibujalo con `plot()`, contá las hojas (`width()`) y compará la accuracy en test con el CART podado del 2.3. ¿Por qué no hace falta podarlo? ¿Qué controla `alpha` en `ctree_control()`?
+
+📖 [Viñeta de `partykit`: ctree](https://cran.r-project.org/web/packages/partykit/vignettes/ctree.pdf). Si querés usarlo desde `parsnip`, el motor `"partykit"` está en el paquete `bonsai`.
+
+```{r}
+library(partykit)
+
+ctree_fit <- ctree(High ~ ., data = carseats) 
+
+# ctree_fit %>%  
+#  extract_fit_engine() %>% 
+#  autoplot()
+```
+
+### 5.2 Árboles con modelos en las hojas (`partykit::lmtree`)
+
+MOB (Zeileis, Hothorn y Hornik, 2008) es la última slide de "Árboles I": en vez de una constante, cada hoja tiene una regresión. Ajustá `lmtree(medv ~ lstat | ., data = boston_train)`: una recta en `lstat` por hoja, cortando por las demás variables. Dibujalo, leé los coeficientes por hoja y compará el RMSE de test con el árbol (3.1) y el bosque (3.3).
+
+📖 [Viñeta de `partykit`: MOB](https://cran.r-project.org/web/packages/partykit/vignettes/mob.pdf).
+
+```{r}
+# Escribí tu solución acá
+
+```
+
+### 5.3 Bosques de cuantiles (QRF)
+
+Quantile regression forests (Meinshausen, 2006) usa los pesos del bosque para estimar la distribución condicional de $Y$ entera, en vez de su media. En `ranger` se activa con `quantreg = TRUE` y después se predice con `type = "quantiles"` sobre el objeto `ranger`. Construí intervalos de predicción del 90% (cuantiles 0.05 y 0.95) para `boston_test`, calculá la cobertura empírica y el ancho medio, y graficá los intervalos contra el valor observado. ¿La cobertura se acerca al 90%?
+
+📖 [`?predict.ranger`](https://imbs-hl.github.io/ranger/reference/predict.ranger.html) y las slides "Quantile RF".
+
+```{r}
+# debemos usar extract_fit_engine() junto con pluck() con tidyverse
+```
+
+### 5.4 Árboles y bosques de proyección (`ppforest2`)
+
+
+`crab`: 200 cangrejos, 5 medidas morfológicas (`FL`, `RW`, `CL`, `CW`, `BD`) y la clase `Type` (especie × sexo, 4 niveles). Las 5 medidas están muy correlacionadas y las clases se separan por combinaciones de ellas. Partimos estratificando:
+
+```{r}
+#| code-fold: false
+set.seed(1234)
+crab_split <- initial_split(crab, prop = 3 / 4, strata = Type)
+crab_train <- training(crab_split)
+crab_test <- testing(crab_split)
+```
+
+📖 [Sitio de `ppforest2`](https://andres-vidal.github.io/ppforest2-r/), [da Silva, Cook y Lee (2021), *A projection pursuit forest algorithm for supervised classification*](https://www.tandfonline.com/doi/full/10.1080/10618600.2020.1870480) y las slides "Projection pursuit trees".
+
+#### 5.4.a Mirar los datos
+
+Volvé al scatter de `RW` contra `FL` de la Parte 0, o mirá todos los pares con `GGally::ggpairs(crab, aes(color = Type))`. ¿Las clases se separan con cortes paralelos a los ejes? ¿En qué par de variables se ve mejor la separación?
+
+```{r}
+ggplot(crab, aes(FL, RW, color = Type)) +
+  geom_point()
+```
+
+#### 5.4.b CART contra PPtree
+
+Ajustá en `crab_train` un CART por defecto y un árbol de proyección con `pptr(Type ~ ., data = crab_train, lambda = 0)` (`lambda = 0` usa el índice LDA). Compará la accuracy en test y la cantidad de nodos. Dibujá el PPtree con `plot()` (es un mosaico: estructura, importancia y fronteras por pares). ¿Por qué PPtree no necesita poda?
+
+```{r}
+cart_crab <- decision_tree() %>% 
+  set_engine("rpart") %>% 
+  set_mode("classification") %>% 
+  fit(Type ~ ., data = crab_train)
+
+pptree_crab <- pptr(Type ~ ., 
+                    data = crab_train, lambda = 0)
+
+tibble(modelo = c("CART", "PPtree"),
+       accuracy_test = c(augment(cart_crab, crab_test) %>% 
+                           accuracy(Type, .pred_class) %>% 
+                           pull(.estimate)), 
+       mean(predict(pptree_crab, crab_test) == crab_test$Type),
+       hojas = c(sum(extract_fit_engine(cart_crab)$frame$var == "<leaf>"), 
+                 4))
+```
+Es mejor PPtree, presenta mayor precision y menor cantidad de hojas.
+
+```{r}
+pptree_crab
+```
+```{r}
+plot(pptree_crab)
+```
+
+#### 5.4.c PPforest con `tidymodels`
+
+`ppforest2` registra el modelo `pp_rand_forest()` en `parsnip`, con argumentos `trees`, `mtry` y `penalty` (el $\lambda$ del índice PDA). Ajustá un bosque con `pp_rand_forest(trees = 100, penalty = 0.5)`, motor `"ppforest2"`, y otro con `penalty = 0`. Compará la accuracy en test. Después tuneá `mtry` y `penalty` con validación cruzada usando una grilla manual (`expand_grid(mtry = c(2, 3, 5), penalty = c(0, 0.1, 0.5, 0.9))`). ¿Qué pasa con $\lambda$ grande en estos datos? Pensá en qué hace PDA con la matriz de covarianzas intra-grupo y en la correlación entre las 5 medidas.
+
+s. - lambda, es un hiperparametro que se tunea con tune() mediante validacion cruzada 
+```{r}
+ppforest_spec <- function(lambda) {
+  pp_rand_forest(trees =100, penalty =0.5)
+}
+```
+
+```{r}
+
+```
+
+#### 5.4.d Todos contra todos con `workflow_set`
+
+Compará CART, random forest (`ranger`) y PPforest ($\lambda = 0$) con las 5 variables, usando las mismas particiones de validación cruzada. Armá un `workflow_set()`, corré `workflow_map("fit_resamples")` y mirá `rank_results()` y `autoplot()`.
+
+📖 [TMwR cap. 15: Workflow sets](https://www.tmwr.org/workflow-sets).
+
+```{r}
+modelos_crab <- list(
+  cart = decision_tree() %>% set_engine("rpart") %>% set_mode("classification")
+  rf =  rand_forest(trees = 300) %>% set_engine(())
+)
+```
+
+### 5.5 Ver las fronteras de decisión (`classbound`)
+
+`classbound` (da Silva y Manihar, GSoC 2026) dibuja la región que cada clasificador asigna a cada clase en un plano de dos variables, para cualquier modelo: funciones de R, especificaciones de `parsnip` o workflows. Para que las fronteras sean comparables usamos sólo `FL` y `RW`:
+
+```{r}
+#| code-fold: false
+crab_2d <- crab |>
+    select(Type, FL, RW)
+```
+
+📖 [Getting started](https://natydasilva.github.io/classbound/articles/getting-started.html) y [tidymodels workflow](https://natydasilva.github.io/classbound/articles/tidymodels-workflow.html) en el sitio de `classbound`.
+
+#### 5.5.a Fronteras de CART y random forest
+
+`classbound(crab_2d, Type ~ FL + RW, rpart::rpart, resolution = 80)` devuelve un `ggplot`. Hacelo y describí la frontera de CART. Repetí con `randomForest::randomForest` (leé en la ayuda de `fit_model()` qué es el argumento `interface` y por qué `randomForest` necesita `"matrix"`).
+
+```{r}
+# Escribí tu solución acá
+
+```
+
+#### 5.5.b Comparación de fronteras
+
+Con `boundary_workflow_set()` podés pasar un `workflow_set` entero. Armá uno con CART, PPtree (`pp_tree(penalty = 0)`, motor `"ppforest2"`), random forest y PPforest (con `mtry = 2`: si cada corte sortea una sola de las dos variables, los cortes dejan de ser oblicuos), sobre `Type ~ FL + RW`, y graficá con `plot_boundary(..., obs_data = crab_2d, x_col = "FL", y_col = "RW", true_label = "Type")`. Probá también `show_gradient = TRUE`. ¿Qué frontera "le cree" a los datos? ¿Qué le cuesta a CART y al bosque?
+
+```{r}
+# Escribí tu solución acá
+
+```
+
+#### 5.5.c Un corte de un modelo con más variables
+
+Un modelo con 5 variables no se puede dibujar entero, pero sí un **corte**: una rebanada de la partición que el modelo hace en el espacio de 5 dimensiones. `boundary_compute()` arma la grilla sobre las dos variables de `feature_range` y fija las otras en su mediana (en la moda, si son categóricas), salvo que pases otros valores por `reference`. Cada píxel del gráfico es la predicción para un cangrejo imaginario: el `FL` y el `RW` del píxel, y `CL`, `CW` y `BD` en el valor fijado. Las variables que no se ven siguen ahí: deciden por qué rama del árbol pasan los puntos de la grilla, y con eso qué cortes sobre `FL` y `RW` llegás a ver.
+
+Dos cosas para leer bien un corte:
+
+-   Los puntos superpuestos no están en el corte. Cada cangrejo observado tiene su propio `BD`, no la mediana, así que puede caer en una región de otro color y estar bien clasificado por el modelo. Los puntos muestran dónde viven los datos; los errores de clasificación no se leen de acá.
+-   Las esquinas son extrapolación. Las cinco medidas están muy correlacionadas (todas miden tamaño): un cangrejo con `FL` de 8 y `CW` de 36.8 no existe, y lo que el modelo predice ahí no significa nada. Interpretá el corte cerca de la nube de puntos.
+
+Ajustá un CART con las 5 variables (`fit_model(crab, Type ~ ., rpart::rpart)`), calculá la frontera sobre `FL` y `RW` con `feature_range` explícito, y después repetila con `BD` (la profundidad del cuerpo) fijada en su primer decil. ¿Cambia la frontera? ¿Qué te dice eso sobre las interacciones del árbol? Mirá antes qué variables usa el árbol (`print()` del objeto `rpart` que está en `$fit`) y seguí con el dedo por dónde pasa la grilla cuando `BD` vale la mediana y cuando vale el primer decil.
+
+```{r}
+# Escribí tu solución acá
+
+```
+
+#### 5.5.d Yapa: dibujar datos a mano
+
+`explorapp()` abre una app de Shiny donde podés cargar datos, simularlos o dibujarlos a mano con el mouse, y ver en vivo las fronteras de `rpart`, `randomForest`, PPtree y `ppforest2`, con sus métricas. Corré `explorapp()` (o `explorapp(crab, target_col = "Type")`) y dibujá dos clases que se separen por una diagonal o una espiral. ¿Qué modelo la sigue? Después agregale puntos atípicos con el control de outliers y mirá qué frontera se mueve más.
+
+```{r}
+#| eval: false
+#| code-fold: false
+explorapp()
+```
+
+📖 [Guía de explorapp](https://natydasilva.github.io/classbound/articles/explorapp-guide.html).
+
+## Para seguir
+
+Lo que queda del capítulo 8 es boosting (sección 8.2.3): árboles chicos ajustados en secuencia sobre los residuos. En `tidymodels` es `boost_tree()` con motores `xgboost` o `lightgbm` (paquete `bonsai`), y el ejercicio 8.4.11 del ISLR lo aplica justamente a `Caravan`. Si te sobró tiempo, es lo que sigue: tiene tres hiperparámetros (`trees`, `learn_rate`, `tree_depth`) y, a diferencia del bosque, sí sobreajusta con muchos árboles.
