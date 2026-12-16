@@ -270,6 +270,8 @@ Ajustá el árbol más grande que puedas sobre `carseats_train`: `cost_complexit
 -   Compará la accuracy en entrenamiento y en test. ¿Qué está pasando?
 
 ```{r}
+set.seed(1208)
+
 arbol_grande <- decision_tree(
   cost_complexity = 0,
   min_n = 2,
@@ -300,6 +302,14 @@ arbol_rpart <- arbol_grande_fit %>%
   extract_fit_engine()
 
 arbol_rpart$cptable
+```
+```{r}
+cptable_1 <- arbol_grande_fit %>%
+  extract_fit_engine() %>%
+  pluck("cptable") %>%
+  as_tibble()
+
+cptable_1
 ```
 
 `CP`:	Parámetro de complejidad. Controla cuánto se penaliza la complejidad del árbol.
@@ -359,7 +369,6 @@ arbol_podado %>%
     rpart.plot(roundint = FALSE)
 ```
 
-
 ### Ejercicio 2.3: podar con `tidymodels`
 
 Repetí la elección del `cp` pero con la maquinaria de `tune`: `cost_complexity = tune()` (sumá `tree_depth` y `min_n` si querés), validación cruzada de 5 particiones estratificadas y una grilla regular.
@@ -371,10 +380,54 @@ Repetí la elección del `cp` pero con la maquinaria de `tune`: `cost_complexity
 📖 [TMwR cap. 13](https://www.tmwr.org/grid-search). Ojo que `dials::cost_complexity()` tiene rango por defecto en escala $\log_{10}$, de $10^{-10}$ a $10^{-1}$.
 
 ```{r}
-# Escribí tu solución acá
+# Definir el modelo:
+set.seed(1208)
 
+arbol_grande <- decision_tree(cost_complexity = tune(), min_n = tune()) %>% 
+  set_engine("rpart") %>%
+  set_mode("classification") 
+
+carseats_cv <- vfold_cv(carseats_train, v = 5, strata = High) # resamples (validacion cruzada)
+
+arbol_grid <- grid_regular(
+    cost_complexity(range = c(-4, -1)), # valores de complejidad entre 10^(-4) y 10^(-1)
+    min_n(range = c(2, 40)), # indica la cantidad mínima de observaciones que debe tener un nodo para poder dividirse
+    levels = c(cost_complexity = 10, min_n = 4) # 10 x 4 combinaciones o configuraciones diferentes del arbol
+)
+
+arbol_wf <- 
+  workflow() %>% 
+  add_formula(
+    High ~ .) %>% 
+  add_model(arbol_grande)
+
+arbol_tune <- tune_grid(
+    arbol_wf,
+    resamples = carseats_cv,
+    grid = arbol_grid
+)
+
+autoplot(arbol_tune)
+```
+El gráfico está mostrando cómo cambia el desempeño del árbol según los dos hiperparámetros que estamos ajustando:
+- Eje X: cost_complexity, la penalización por complejidad. Está en escala logarítmica.
+- Colores: distintos valores de min_n (2, 14, 27 y 40).
+- Paneles: distintas métricas de evaluación:
+      - `Accuracy`: Mayor es mejor, mide la proporción de clasificaciones correctas.
+      - `Brier Class`: Menor es mejor, esta métrica evalúa la calidad de las probabilidades predichas, no solamente si la clase fue correctamente identificada.
+      - `ROC AUC`: Mayor es mejor, valúa la capacidad del modelo para distinguir entre las dos clases considerando distintos umbrales de clasificación.
+      
+min_n = 27
+
+```{r}
+bind_rows(
+    mejor = select_best(arbol_tune, metric = "roc_auc"),
+    un_se = select_by_one_std_err(arbol_tune, desc(cost_complexity), metric = "roc_auc"),
+    .id = "regla"
+)
 ```
 
+      
 ### Ejercicio 2.4: Gini o entropía
 
 `rpart` usa el índice de Gini por defecto. Cambiá el criterio a entropía pasando `parms = list(split = "information")` por `set_engine()` (leé el argumento `parms` en `?rpart`). Ajustá el árbol por defecto con los dos criterios y compará: ¿cambia el primer corte? ¿la cantidad de hojas? ¿la accuracy en test?

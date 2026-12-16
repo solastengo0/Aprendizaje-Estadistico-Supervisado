@@ -1,0 +1,1005 @@
+---
+title: "Laboratorio: Modelos Lineales con tidymodels"
+subtitle: "Aprendizaje Estadístico Supervisado 2026 | IESTA - Udelar"
+author: "Mauro Loprete"
+date: '2026-08-25'
+quarto-required: ">=1.3.0"
+lang: es
+format:
+    html:
+        code-fold: true
+        code-summary: "Ver el código"
+        toc: true
+        toc-depth: 3
+        page-layout: full
+        embed-resources: true
+        self-contained-math: true
+execute:
+  warning: false
+  message: false
+bibliography: references.bib
+params:
+  hide_answers: true
+
+---
+
+<!-- solo-docente -->
+
+```{r}
+#| include: false
+library(webexercises)
+```
+
+<!-- /solo-docente -->
+
+## Requisitos mínimos
+
+-   RStudio \>= 2023.12.1
+
+-   R \>= 4.4.0
+
+-   Quarto \>= 1.3.0
+
+#### Configuración del ambiente
+
+##### Instalación
+
+```{r}
+#| eval: false
+pkg <- c(
+    "tidyverse", # Manipulación de datos y gráficos (incluye ggplot2 y dplyr).
+    "tidymodels", # Colección de paquetes para modelar: parsnip, rsample, yardstick, broom...
+    "broom", # Convierte objetos de modelos en data.frames ordenados.
+    "dotwhisker", # Gráficos de punto y bigote para coeficientes de regresión.
+    "patchwork", # Combinar varios gráficos de ggplot2 en una misma figura.
+    "GGally" # Matrices de dispersión (ggpairs).
+)
+
+# Esto es necesario solamente una vez
+
+install.packages(pkg)
+```
+
+##### Carga de paquetes en la sesión
+
+```{r}
+library(tidyverse)
+library(tidymodels)
+library(broom)
+library(dotwhisker)
+library(patchwork)
+library(GGally)
+```
+
+## Sección 0 — Repaso: regresión lineal con `lm`
+
+<!-- solo-docente -->
+
+![Ilustración de Alison Horst](https://cdn.myportfolio.com/45214904-6a61-4e23-98d6-b140f8654a40/6592d368-0c0f-4d35-bbe3-e751ccdd16d3.png?h=8ac172d8cbbe6950c4139d5fd176f39f)
+
+<!-- /solo-docente -->
+
+::: {.callout-note}
+## ¿Qué es esta sección?
+
+En la clase teórica del lunes ya vieron **los resultados** de todos estos análisis con los datos de Advertising; lo que no vieron es **el código**. Esta sección los reproduce paso a paso con `stats::lm()` — desplegá "Ver el código" en cada bloque. Si esto te resulta fluido, saltá directo a la [Parte principal](#parte-principal-modelar-con-tidymodels-datos-nrc): el foco del laboratorio es `tidymodels`.
+
+📖 Referencia: [TMwR cap. 3 — A review of R modeling fundamentals](https://www.tmwr.org/base-r) repasa exactamente esto (`lm`, `summary`, `predict` y las fórmulas de R), y es el puente hacia `tidymodels`.
+:::
+
+Trabajamos con los datos de **Advertising** (ISLR, [Chapter 3. Linear Regression](https://www.statlearning.com/)): ventas de un producto en 200 mercados junto con el presupuesto de publicidad en tres medios.
+
+-   **Respuesta:** `Sales`, cantidad de ventas (en miles de unidades).
+-   **Predictores:** presupuesto de publicidad (en miles de dólares) en `TV`, `Radio` y `Newspaper`.
+
+**Objetivo**: construir un modelo que permita **predecir** las ventas en nuevos mercados y **entender** en qué medios es conveniente invertir.
+
+```{r}
+#| code-fold: false
+# Si no tenés el archivo junto al qmd, se descarga solo (precisa internet):
+if (!file.exists("Advertising.csv")) {
+    download.file(
+        "https://www.statlearning.com/s/Advertising.csv",
+        "Advertising.csv"
+    )
+}
+
+adv <- read.csv("Advertising.csv", header = TRUE)
+
+names(adv) <- c("X", "TV", "Radio", "Newspaper", "Sales")
+
+head(adv)
+```
+
+Las preguntas que queremos responder con el modelo:
+
+1.  ¿Existe una relación entre la inversión en publicidad y las ventas?
+2.  ¿Qué tan fuerte es la relación?
+3.  ¿Todos los medios hacen contribuciones?
+4.  ¿Qué tan grande es la asociación entre cada medio y las ventas?
+5.  ¿Qué tan precisamente podemos predecir ventas futuras?
+6.  ¿Qué nivel de `Sales` esperamos con \$100 en `TV` y \$20 en `Radio`?
+
+### 0.1 Explorar los datos
+
+Graficamos `Sales` contra cada uno de los tres predictores y los combinamos en una misma figura con `patchwork`:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+p1 <- ggplot(data = adv, aes(x = TV, y = Sales)) +
+    geom_point() +
+    theme(aspect.ratio = 1)
+p2 <- ggplot(data = adv, aes(x = Radio, y = Sales)) +
+    geom_point() +
+    theme(aspect.ratio = 1)
+p3 <- ggplot(data = adv, aes(x = Newspaper, y = Sales)) +
+    geom_point() +
+    theme(aspect.ratio = 1)
+
+p1 + p2 + p3
+```
+
+La relación más clara (creciente, aunque con variabilidad que aumenta) se observa con `TV`. Con `Radio` hay una relación positiva más difusa y con `Newspaper` la relación es débil.
+
+### 0.2 Resumen de medias condicionales
+
+Antes de plantear un modelo, nos interesa el promedio de $Y$ en un grupo de observaciones definido por $X$: ¿cuánto esperamos vender en promedio en todos los mercados? ¿y si se invierte más de 150 en `TV`? ¿y exactamente 177?
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+exp.vtas <- c(
+    with(adv, mean(Sales)),
+    with(adv, mean(Sales[TV > 150])),
+    with(adv, mean(Sales[TV == 177]))
+) |>
+    round(2)
+
+exp.vtas
+```
+
+| Descripción                           | Notación     | Valor estimado  |
+|:--------------------------------------|:-------------|:----------------|
+| Ventas promedio en todos los mercados | $E(Y)$       | `r exp.vtas[1]` |
+| Ventas promedio si $TV > 150$         | $E(Y|X>150)$ | `r exp.vtas[2]` |
+| Ventas promedio si $TV=177$           | $E(Y|X=177)$ | `r exp.vtas[3]` |
+
+La función $f(X) = E(Y|X=x)$ representa las ventas esperadas *en función* de `TV`. El problema es que para muchos valores de `TV` no tenemos observaciones (¿cuánto vale $E(Y|TV = 200)$ si ningún mercado invirtió exactamente 200?). Dos aproximaciones:
+
+-   Proponer un modelo que use todos los datos (**modelo lineal**, esta clase).
+-   Promediar mercados con `TV` "cerca" de 200 (**vecinos más cercanos**, clase pasada).
+
+### 0.3 Regresión lineal simple y mínimos cuadrados "a mano"
+
+Modelo lineal **simple**: $\mbox{Sales}_i = \beta_0 + \beta_1 \mbox{TV}_i + \epsilon_i$
+
+Las ecuaciones normales de mínimos cuadrados dan $\hat\beta_1 = Cov(Y,X)/Var(X)$ y $\hat\beta_0 = \bar y - \hat\beta_1 \bar x$, y las podemos calcular directamente:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+beta1 <- with(adv, cov(Sales, TV) / var(TV))
+beta0 <- with(adv, mean(Sales) - beta1 * mean(TV))
+
+c(beta0 = beta0, beta1 = beta1)
+```
+
+Verificamos con `lm()`:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+m <- lm(Sales ~ TV, data = adv)
+coef(m)
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+all.equal(unname(coef(m)), c(beta0, beta1))
+```
+
+El modelo estimado es $\mbox{Sales}_i \approx 7.03 + 0.048 \, \mbox{TV}_i$, y lo podemos visualizar:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+ggplot(adv, aes(TV, Sales)) +
+    geom_point() +
+    geom_smooth(method = "lm")
+```
+
+**Interpretación** (recordando que `Sales` está en miles de unidades y `TV` en miles de dólares):
+
+-   $\hat\beta_1 = 0.048$: si aumentamos en 1000 dólares la inversión en publicidad en televisión, las ventas aumentarán en promedio 48 unidades.
+
+-   $\hat\beta_0 = 7.03$: si no hay inversión en publicidad en TV se espera que las ventas sean 7 mil unidades en promedio.
+
+Recordar que hablamos de **asociación** entre las variables, no de causalidad.
+
+### 0.4 Inferencia sobre los coeficientes
+
+No es suficiente con un valor numérico para los coeficientes: queremos medir qué tan cerca están $\hat\beta_0$ y $\hat\beta_1$ de los verdaderos parámetros.
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+summary(m)
+```
+
+Cada fila reporta la estimación puntual (`Estimate`), su error estándar (`Std. Error`), el estadístico $t = \hat\beta_j / SE(\hat\beta_j)$ y el valor $p$ del test $H_0: \beta_j = 0$ vs $H_a: \beta_j \neq 0$.
+
+Intervalos de confianza al 95% con `confint()`:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+confint(m)
+```
+
+Que se aproximan bien con la regla estimación puntual $\pm 2 \times SE$ (el 2 aproxima el cuantil 97.5 de la distribución $t$ con $n-2$ grados de libertad):
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+sm <- summary(m)$coefficients
+
+cbind(
+    inferior = sm[, "Estimate"] - 2 * sm[, "Std. Error"],
+    superior = sm[, "Estimate"] + 2 * sm[, "Std. Error"]
+)
+```
+
+$CI_{95}(\beta_1) = (0.042, 0.053)$ y $CI_{95}(\beta_0) = (6.130, 7.935)$: si tomamos repetidas muestras y calculamos el IC en cada una, el 95% de los intervalos va a contener el verdadero valor del parámetro.
+
+Para $H_0: \beta_1 = 0$ el estadístico es $t = \hat\beta_1/SE(\hat\beta_1) \approx 17.7$ con un valor $p$ prácticamente nulo: la evidencia en contra de $H_0$ es muy fuerte, la inversión en TV está asociada con las ventas.
+
+### 0.5 Regresión lineal múltiple y test F
+
+Ahora consideramos los tres medios a la vez:
+
+$$\mbox{Sales}_i = \beta_0 + \beta_1 \mbox{TV}_i + \beta_2 \mbox{Radio}_i + \beta_3 \mbox{Newspaper}_i + \epsilon_i$$
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+m2 <- lm(Sales ~ TV + Radio + Newspaper, data = adv)
+summary(m2)
+```
+
+El modelo estimado es:
+
+$$\hat E(Y_i | X_i = x) = 2.94 + 0.046 \times TV + 0.19 \times Radio - 0.001 \times Newspaper$$
+
+**Test F global** ($H_0: \beta_1 = \beta_2 = \beta_3 = 0$ vs al menos una distinta de 0): el estadístico $F$ (última línea del `summary`) es enorme con valor $p$ prácticamente nulo, al menos un predictor es útil.
+
+**Test F parcial**: comparamos el modelo reducido (sin `Newspaper`) contra el completo con `anova()`. Estamos testeando $H_0: \beta_{Newspaper} = 0$:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+m4 <- lm(Sales ~ TV + Radio, data = adv)
+anova(m4, m2)
+```
+
+No se rechaza $H_0$: una vez que `TV` y `Radio` están en el modelo, `Newspaper` no aporta. Notar que a nivel individual (en el `summary`) `Newspaper` tampoco es significativo *dado que los otros predictores están en el modelo*.
+
+**Predicción con $TV = 200$** y nada en los otros medios: $2.94 + 0.046 \times 200 \approx 12$, es decir unas 12 mil unidades.
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+predict(m2, newdata = data.frame(TV = 200, Radio = 0, Newspaper = 0))
+```
+
+### 0.6 Diagnóstico en base a los residuos
+
+Antes de utilizar el modelo es conveniente asegurarse de que se verifican las hipótesis sobre las cuales fue construido. Los residuos deberían ser independientes, con distribución normal de media cero y varianza constante. Reglas prácticas:
+
+-   Si un gráfico de residuos vs cualquier predictor **en** el modelo muestra un patrón, la relación es no lineal.
+-   Si un gráfico de residuos vs un predictor que **no está** en el modelo muestra un patrón, el predictor debería incluirse.
+-   Si un gráfico de residuos vs valores ajustados muestra un patrón, hay errores heteroscedásticos (una transformación puede ayudar, pero puede no arreglarlo).
+
+Residuos estudentizados contra valores ajustados, modelo simple:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+ggplot() +
+    geom_point(aes(x = fitted(m), y = rstudent(m))) +
+    labs(
+        title = "Residuos vs Predicciones",
+        x = expression(hat(y[i])),
+        y = expression(e[i] / SE(e[i]))
+    ) +
+    theme(aspect.ratio = 1)
+```
+
+Modelo múltiple:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+ggplot() +
+    geom_point(aes(x = fitted(m2), y = rstudent(m2))) +
+    labs(
+        title = "Residuos vs Predicciones",
+        x = expression(hat(y[i])),
+        y = expression(e[i] / SE(e[i]))
+    ) +
+    theme(aspect.ratio = 1)
+```
+
+En el modelo simple se ve claramente que la varianza **no** es constante (se abre en abanico al crecer $\hat y$). En el múltiple los residuos muestran un patrón curvo (forma de U): hay evidencia de no linealidad y conviene explorar mejoras, por ejemplo el supuesto de aditividad (siguiente punto).
+
+### 0.7 ¿Se cumple la aditividad? Interacciones
+
+El modelo lineal aditivo asume que el efecto en las ventas de aumentar la inversión en un medio es **independiente** de la inversión realizada en otro: el efecto de $X_1$ no cambia con el valor de $X_2$.
+
+**Interacción**: cuando el efecto de una variable en la respuesta cambia cuando cambia otra variable. Se incorpora al modelo con el producto de las variables:
+
+$$Y_i = \beta_0 + \beta_1 X_{1i} + \beta_2 X_{2i} + \beta_3 X_{1i} X_{2i} + \epsilon_i = \beta_0 + \beta_1 X_{1i} + (\beta_2 + \beta_3 X_{1i}) X_{2i} + \epsilon_i$$
+
+el efecto de $X_2$ ahora es $(\beta_2 + \beta_3 X_{1i})$.
+
+Exploramos gráficamente si el efecto de `Radio` sobre `Sales` cambia según el nivel de `TV`, con rectas ajustadas para los mercados con `TV` alta y baja:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+ggplot(adv) +
+    geom_point(aes(Radio, Sales, color = TV)) +
+    geom_smooth(
+        data = subset(adv, TV > quantile(adv$TV, probs = .7)),
+        aes(Radio, Sales),
+        color = "blue",
+        method = "lm",
+        se = FALSE
+    ) +
+    geom_smooth(
+        data = subset(adv, TV < quantile(adv$TV, probs = .3)),
+        aes(Radio, Sales),
+        color = "red",
+        method = "lm",
+        se = FALSE
+    ) +
+    scale_color_gradient2(midpoint = median(adv$TV))
+```
+
+El efecto de `Radio` en las ventas es afectado por el nivel de `TV`: la pendiente para mercados con `TV` alta (azul) es mucho mayor que para mercados con `TV` baja (roja). El supuesto de aditividad **no** parece razonable.
+
+Ajustamos el modelo con interacción (`TV * Radio` es la forma corta de `TV + Radio + TV:Radio`):
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+m3 <- lm(Sales ~ TV * Radio, data = adv)
+summary(m3)
+```
+
+La interacción es claramente significativa. **Interpretación de $\hat\beta_3$**: un incremento en la inversión en TV de 1000 dólares se asocia con un incremento en las ventas de $19 + 1.1 \times Radio$ unidades en promedio; equivalentemente, $\beta_3$ es el incremento en la efectividad de la inversión en TV asociado con un incremento de una unidad en la inversión en radio.
+
+::: {.callout-important}
+## Principio de jerarquía
+
+Si la interacción es significativa en un modelo, se deben incluir los efectos principales aunque los mismos no sean significativos, ya que de no incluirse alteran el significado de la interacción.
+:::
+
+Los residuos del modelo con interacción:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+ggplot() +
+    geom_point(aes(x = fitted(m3), y = rstudent(m3))) +
+    labs(
+        title = "Residuos vs Predicciones",
+        x = expression(hat(y[i])),
+        y = expression(e[i] / SE(e[i]))
+    ) +
+    theme(aspect.ratio = 1)
+```
+
+Mejoran notoriamente respecto al modelo aditivo, aunque quedan algunas observaciones atípicas con residuos grandes y negativos (mercados con mucha `TV` y poca `Radio`, o viceversa).
+
+### 0.8 Comparar modelos
+
+Comparamos los cuatro modelos ajustados — `TV`, `TV + Radio`, `TV * Radio` y `TV + Radio + Newspaper` — reportando $R^2$, $\hat\sigma$ (RSE) y $AIC$:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+dd <- data.frame(
+    modelo = c("TV", "TV+Radio", "TV+Radio+TV:Radio", "TV+Radio+Newspaper"),
+    R2 = c(
+        summary(m)$r.squared,
+        summary(m4)$r.squared,
+        summary(m3)$r.squared,
+        summary(m2)$r.squared
+    ),
+    sigma = c(
+        summary(m)$sigma,
+        summary(m4)$sigma,
+        summary(m3)$sigma,
+        summary(m2)$sigma
+    ),
+    AIC = c(AIC(m), AIC(m4), AIC(m3), AIC(m2))
+)
+
+dd
+```
+
+El modelo con interacción `TV + Radio + TV:Radio` domina en las tres medidas: mayor $R^2$ ($\approx 0.97$), menor $\hat\sigma$ ($\approx 0.94$) y menor $AIC$. Agregar `Newspaper` al modelo aditivo no mejora nada (compare `TV+Radio` con `TV+Radio+Newspaper`: el $R^2$ casi no cambia y el AIC empeora).
+
+Recordar que calcular el error del modelo con los mismos datos que usamos para estimarlo es **optimista**: el error de entrenamiento decrece al agregar variables, por lo que para comparar modelos con distinto número de variables usamos medidas con penalidad como el $AIC$ (o mejor: datos de testeo, como haremos en "Tu turno").
+
+### 0.9 Predicción: intervalo de confianza vs intervalo de predicción
+
+Una vez seleccionado el modelo, lo usamos para hacer predicciones. Condicional en valores concretos de los predictores, queremos un valor y un rango para la **respuesta promedio** y para una **respuesta individual**. Las fuentes de incertidumbre son:
+
+-   **Variabilidad de los datos**: aún con el modelo y los coeficientes reales hay variabilidad entre observaciones, capturada por el residuo.
+-   **Coeficientes**: los coeficientes del modelo son *estimados*, hay error asociado a esta estimación.
+-   **Modelo**: el modelo asumido *no* es la realidad, esto genera un sesgo en nuestras predicciones (¡este error no se toma en cuenta en los intervalos!).
+
+El intervalo para el **promedio** (`interval = "confidence"`) incorpora únicamente la incertidumbre en los $\hat\beta$; el intervalo de **predicción** (`interval = "prediction"`) incorpora además la variabilidad irreducible ($\hat\sigma$). Con el modelo con interacción, para \$100 en `TV` y \$20 en `Radio`:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+dd <- data.frame(rbind(
+    predict(
+        m3,
+        newdata = data.frame(TV = 100, Radio = 20),
+        interval = "confidence"
+    ),
+    predict(
+        m3,
+        newdata = data.frame(TV = 100, Radio = 20),
+        interval = "prediction"
+    )
+))
+
+colnames(dd) <- c("Puntual", "Inferior", "Superior")
+rownames(dd) <- c("Promedio", "Prediccion")
+
+dd
+```
+
+Esperamos ventas entre $[11.3, 11.6]$ **en promedio** y entre $[9.5, 13.2]$ **en un mercado en particular**. El intervalo de predicción es siempre más ancho porque, además de la incertidumbre en los coeficientes, incluye la variabilidad individual $\hat\sigma$ alrededor de la media.
+
+### Cierre del repaso: usar el modelo para responder preguntas
+
+Una distinción relevante: una cosa es **construir** modelos en base a los datos observados y otra es **utilizar** modelos ya construidos. Volvamos a las preguntas iniciales:
+
+1.  **¿Existe relación entre la inversión en publicidad y las ventas?** Los datos sugieren que SÍ: tanto `TV` como `Radio` son significativos en varios modelos (y el test $F$ global rechaza).
+
+2.  **¿Qué tan fuerte es la relación?** Nuestro mejor modelo tiene $\hat\sigma = 0.94$ y el promedio de `Sales` es 14.02: el error del modelo es de 7% aproximadamente. Además el modelo explica un 97% de la variabilidad observada ($R^2$).
+
+3.  **¿Todos los medios hacen contribuciones?** El gasto en `Newspaper` no aparece como significativo una vez que los otros medios están en el modelo.
+
+4.  **¿Existe evidencia de sinergia entre medios?** La interacción `TV:Radio` resulta significativa: hay efectos no aditivos de la publicidad en distintos medios.
+
+5.  **¿Qué nivel de `Sales` esperamos con \$100 en `TV` y \$20 en `Radio`?** Entre $[11.3, 11.6]$ en promedio, y entre $[9.5, 13.2]$ en un mercado particular.
+
+::: {.callout-warning}
+## Errores comunes al usar modelos lineales
+
+-   No linealidad en la relación entre la respuesta y la predictora.
+-   Correlación del término de error.
+-   Varianza no constante en el término de error.
+-   Outliers y observaciones influyentes.
+-   Colinealidad entre predictores.
+:::
+
+## Modelar con `tidymodels` — datos nrc
+
+En la Sección 0 usamos `stats::lm()` directamente. En R hay muchas opciones para modelar (`caret`, `h2o`, paquetes individuales...) y cada una con su sintaxis: `lm()` tiene interfase de fórmula, `glmnet` no, etc. En el curso vamos a usar **tidymodels** porque ya conocen `tidyverse` y es una buena continuación para ser consistentes con esa filosofía: centrado en el analista, consistente, modular e inclusivo.
+
+<!-- solo-docente -->
+
+::: columns
+::: {.column width="45%"}
+![](tidymodels.png)
+:::
+
+::: {.column width="55%"}
+![](tidy_envi.png)
+:::
+:::
+
+<!-- /solo-docente -->
+
+`tidymodels` es una colección de paquetes para modelar siguiendo los principios de `tidyverse`:
+
+-   `rsample`: infraestructura para particionar los datos y remuestrear de forma eficiente.
+-   `parsnip`: interface ordenada y unificada de modelos, para aplicar una amplia variedad de modelos sin preocuparnos por las variaciones de sintaxis entre paquetes.
+-   `recipes`: interface ordenada de pre-procesamiento de datos para feature engineering.
+-   `broom`: convierte la información de objetos de R en formatos ordenados.
+-   `tune`: ayuda a optimizar los hiperparámetros del modelo y los pasos de pre-procesamiento.
+-   `yardstick`: mide la performance de los modelos con métricas de performance.
+
+El flujo que vamos a recorrer en este laboratorio, con el paquete que interviene en cada paso:
+
+```{mermaid}
+flowchart LR
+  A[("datos<br/>nrc.csv<br/>(Partes 1 y 2)")] --> B["<b>parsnip</b><br/>especificar el modelo<br/>(Parte 3)"]
+  B --> C["<b>fit() / fit_xy()</b><br/>ajustar<br/>(Parte 4)"]
+  C --> D["<b>broom</b><br/>tidy · glance · augment<br/>(Partes 5, 7 y 8)"]
+  C --> E["<b>predict()</b><br/>datos nuevos<br/>(Parte 9)"]
+  D --> G["<b>yardstick</b><br/>métricas de performance<br/>(Tu turno 5)"]
+```
+
+::: {.callout-tip}
+## Para profundizar: Tidy Modeling with R
+
+El libro de referencia de este enfoque es [**Tidy Modeling with R**](https://www.tmwr.org) (Kuhn & Silge, O'Reilly). Capítulos que acompañan este lab:
+
+-   [Cap. 2 — A tidyverse primer](https://www.tmwr.org/tidyverse): los principios de diseño de `tidyverse`.
+-   [Cap. 3 — A review of R modeling fundamentals](https://www.tmwr.org/base-r): `lm`, fórmulas y `broom` (nuestra Sección 0).
+-   [Cap. 5 — Spending our data](https://www.tmwr.org/splitting): partición train/test con `rsample`.
+-   [Cap. 6 — Fitting models with parsnip](https://www.tmwr.org/models): especificación tipo/engine/modo.
+-   [Cap. 9 — Judging model effectiveness](https://www.tmwr.org/performance): métricas con `yardstick`.
+
+También el tutorial oficial [Get Started: Build a model](https://www.tidymodels.org/start/models/) de tidymodels.org.
+:::
+
+### Parte 1: Los datos
+
+Usamos el conjunto `nrc`, con información sobre los programas de doctorado en Estadística de EE.UU. ([más información sobre los datos](https://en.wikipedia.org/wiki/United_States_National_Research_Council_rankings)). Hay varias variables de clasificación e indicadores de los departamentos que resumen muchas variables individuales (cantidad de publicaciones, puntajes de ingreso, demografía...):
+
+-   `rank`: rating de la facultad respecto a la calidad del programa (más chico = mejor).
+-   `research`: actividades de investigación, como número de publicaciones, citaciones, etc.
+-   `student`: apoyos a estudiantes y resultados.
+-   `diversity`: diversidad de la facultad y estudiantes.
+
+**Objetivo**: seguir la aproximación de `tidymodels` para ajustar un modelo de `rank` contra los indicadores.
+
+Leemos los datos y simplificamos los nombres:
+
+```{r}
+#| code-fold: false
+# Si no tenés el archivo junto al qmd, se descarga solo (precisa internet):
+if (!file.exists("nrc.csv")) {
+    download.file("https://emitanaka.org/iml/data/nrc.csv", "nrc.csv")
+}
+
+# Leemos los datos
+nrc <- read_csv("nrc.csv")
+
+#  Simplificamos los nombres y seleccionamos algunas variables
+nrc <- nrc |>
+    select(
+        rank = R.Rankings.5th.Percentile,
+        research = Research.Activity.5th.Percentile,
+        student = Student.Support.Outcomes.5th.Percentile,
+        diversity = Diversity.5th.Percentile
+    )
+
+glimpse(nrc)
+```
+
+### Parte 2: Explorar los datos
+
+1.  Haga un gráfico de la respuesta observada (`rank`) contra cada predictor, agregando un suavizado. ¿Qué aprendemos de la relación entre estas variables?
+2.  Haga una matriz de dispersión de los predictores con `GGally::ggpairs()`. ¿Hay relación entre pares de predictores? ¿atípicos? ¿agrupamientos?
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# rank (respuesta) vs research (predictora)
+a1 <- ggplot(nrc, aes(x = research, y = rank)) +
+    geom_point() +
+    geom_smooth(se = FALSE)
+# rank vs student
+a2 <- ggplot(nrc, aes(x = student, y = rank)) +
+    geom_point() +
+    geom_smooth(se = FALSE)
+# rank vs diversity
+a3 <- ggplot(nrc, aes(x = diversity, y = rank)) +
+    geom_point() +
+    geom_smooth(se = FALSE)
+
+# todos en una fila
+a1 + a2 + a3
+```
+
+-   La relación entre `rank` y `research` es fuerte y positiva.
+-   Poca relación con los otros predictores.
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+ggpairs(nrc, columns = c(2, 3, 4))
+```
+
+No hay relación entre los pares de predictores, no hay atípicos ni agrupamientos. La distribución de cada predictor es un poco asimétrica a la derecha.
+
+### Parte 3: Especificar el modelo con `parsnip`
+
+📖 [TMwR cap. 6 — Fitting models with parsnip](https://www.tmwr.org/models)
+
+En `parsnip` la especificación del modelo se separa del ajuste, en tres pasos:
+
+-   **Paso 1: especificar el tipo de modelo**, usualmente basado en la estructura matemática (ej: `linear_reg()` para regresión lineal).
+-   **Paso 2: especificar el motor (engine)**, es decir el paquete o sistema que va a ajustar el modelo.
+-   **Paso 3: declarar el modo, de ser necesario**, según la clase de problema: si la respuesta es numérica `set_mode("regression")`, si es categórica `set_mode("classification")`. Este paso no se necesita si el modo ya quedó definido en el paso 1 (una regresión lineal sólo puede ser regresión).
+
+Especificarlo no hace ningún cálculo por sí mismo, sólo declara lo que queremos hacer.
+
+1.  Especifique un modelo de regresión lineal con motor `lm`.
+2.  ¿Qué otros motores hay disponibles para `linear_reg()`? Use `show_engines()` y mire la [documentación de `linear_reg()`](https://parsnip.tidymodels.org/reference/linear_reg.html).
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+lm_mod <-
+    parsnip::linear_reg() |> # Paso 1: Especificamos el tipo de modelo
+    parsnip::set_engine("lm") # Paso 2: Especificamos el motor (engine)
+lm_mod
+```
+
+`set_mode()` en este caso no es necesario porque quedó determinado en el Paso 1.
+
+Motores disponibles por defecto:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+show_engines("linear_reg")
+```
+
+Además hay motores que requieren instalar alguna extensión de `parsnip`: `gee`, `glm`, `gls`, `h2o`, `lme`, `lmer`, `stan_glmer`, entre otros. La gracia es que la especificación del modelo no cambia: para pasar de `lm` a `stan` o `glmnet` sólo cambiamos el engine.
+
+### Parte 4: Ajustar el modelo
+
+Una vez especificado el modelo, la estimación se hace con `fit()` (con una fórmula `y ~ x` y los datos) o alternativamente con `fit_xy()` (especificando predictoras y respuesta por separado).
+
+1.  Ajuste `rank ~ research + student + diversity` con `fit()`.
+2.  Repita con `fit_xy()` y verifique que el resultado es el mismo.
+3.  Acceda al resumen clásico del ajuste (el `summary()` del objeto `lm` subyacente).
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# Ajusto el modelo
+lm_fit <-
+    lm_mod |> # modelo de parsnip
+    parsnip::fit(
+        rank ~ research + student + diversity, # Formula
+        data = nrc
+    ) # Data frame
+
+lm_fit
+```
+
+Alternativamente con `fit_xy()`:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+lm_xy_fit <-
+    lm_mod |>
+    fit_xy(
+        x = nrc |> select(research, student, diversity),
+        y = nrc |> select(rank)
+    )
+
+lm_xy_fit
+```
+
+El resultado es un objeto modelo de `parsnip`, que contiene el ajuste y algo de información particular de `parsnip`. El resumen clásico se obtiene con:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+lm_fit$fit |>
+    summary()
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# alternativamente
+lm_fit |>
+    extract_fit_engine() |>
+    summary()
+```
+
+### Parte 5: Explicar la relación entre las predictoras y la respuesta
+
+El paquete `broom` extrae la información clave del objeto modelo en formato ordenado: la función `tidy()` retorna los parámetros estimados como un `tibble` (ver [TMwR cap. 3](https://www.tmwr.org/base-r), sección *tidiness in modeling*).
+
+1.  Obtenga los coeficientes estimados con `broom::tidy()`.
+2.  Interprete el coeficiente de `research`. ¿Tiene sentido el signo? (recuerde: `rank` más chico = mejor programa)
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# Coeficientes estimados en formato ordenado
+broom::tidy(lm_fit)
+```
+
+Coeficiente de `research`: manteniendo todas las otras variables constantes, cuando `research` aumenta en una unidad, `rank` se incrementa en 0.5645 (¡peor!) en promedio.
+
+¿Tiene sentido? Debería tener más sentido que más investigación se asocie a un *mejor* ranking (más chico). La explicación es que las escalas de estos indicadores están construidas de modo que valores chicos son mejores también en los predictores: `rank` se basa en otras variables, y graficar esas variables contra `rank` da asociaciones positivas en la escala en que están medidas. La lección didáctica: **siempre** entender cómo están medidas las variables antes de interpretar coeficientes.
+
+### Parte 6: Dot-and-whisker plot de los coeficientes
+
+Es común ver los resultados de una regresión en tablas, aunque hay muchas recomendaciones sobre **visualizar** los resultados y su efectividad respecto a presentarlos en tablas. Una forma estándar es el gráfico de punto y bigote (*dot-and-whisker plot*): las estimaciones son puntos y los intervalos de confianza los bigotes. El paquete `dotwhisker` lo hace directamente sobre el modelo (y como devuelve un objeto `ggplot`, se puede personalizar todo).
+
+1.  Haga el `dwplot()` por defecto de `lm_fit`.
+2.  Personalícelo: puntos y bigotes en negro, y una línea de referencia vertical en el cero.
+3.  ¿Qué aprendemos del gráfico sobre la importancia de las tres variables explicativas?
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+lm_fit |>
+    dotwhisker::dwplot()
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# Dot-and-whisker plot personalizado
+broom::tidy(lm_fit) |>
+    dotwhisker::dwplot(
+        dot_args = list(size = 2, color = "black"),
+        whisker_args = list(color = "black"),
+        vline = geom_vline(xintercept = 0, colour = "grey50")
+    )
+```
+
+¿Qué aprendemos?
+
+-   Los intervalos de `student` y `diversity` se solapan con el 0: estos predictores no son significativamente distintos de cero.
+-   El coeficiente de `research` es significativamente distinto de cero ($t$ grande): es la única variable importante en el modelo.
+-   Hay una relación positiva entre `research` y `rank`.
+
+### Parte 7: Bondad de ajuste con `broom::glance()`
+
+`glance()` reporta los estadísticos de ajuste del modelo en una sola fila:
+
+-   `r.squared` / `adj.r.squared`: $R^2$ y $R^2$ ajustado (corregido por grados de libertad).
+-   `sigma`: error estándar de los residuos estimado (RSE).
+-   `statistic`, `p.value`, `df`: estadístico $F$ de la prueba global, su valor $p$ y los grados de libertad del numerador.
+-   `logLik`, `AIC`, `BIC`, `deviance`: verosimilitud y criterios de información.
+-   `df.residual`, `nobs`: grados de libertad de los residuos y número de observaciones.
+
+Obtenga los estadísticos con `glance()`. ¿El ajuste es bueno? Compare con lo que obtuvimos en la Sección 0 con Advertising.
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# resumen del ajuste
+broom::glance(lm_fit)
+```
+
+El modelo explica un 45% de la variabilidad de `rank` ($R^2 \approx 0.45$). El test $F$ global rechaza (hay al menos un predictor útil — sabemos por la Parte 6 que es `research`). Es un ajuste mucho más modesto que el de Advertising en la Sección 0: útil para explicar, con capacidad predictiva limitada.
+
+### Parte 8: Diagnóstico con `broom::augment()`
+
+`broom::augment()` es la forma fácil de extraer valores predichos (`.pred`) y residuos (`.resid`); para modelos de `parsnip` debemos pasarle los datos con `new_data`.
+
+1.  Construya `nrc_all` con `augment()`.
+2.  Grafique observado vs predicho y residuos vs ajustados. ¿Qué aprendemos?
+3.  Identifique los atípicos: programas con `.pred < 20` y `rank > 40`. ¿Cómo los describiría?
+4.  Grafique los valores predichos contra cada predictor. ¿Qué muestra?
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# Extraer los residuos y ajustados
+nrc_all <- broom::augment(lm_fit, new_data = nrc)
+
+# Ajustado vs observado
+p1 <-
+    ggplot(nrc_all, aes(x = .pred, y = rank)) +
+    geom_point() +
+    labs(title = "Observado vs predicho") +
+    theme(aspect.ratio = 1)
+# residuos vs. ajustado
+p2 <-
+    ggplot(nrc_all, aes(x = .pred, y = .resid)) +
+    geom_point() +
+    labs(title = "Residuos vs ajustado") +
+    theme(aspect.ratio = 1)
+p1 + p2
+```
+
+-   Observado vs predicho muestra un ajuste razonable.
+-   Hay dos outliers, que se revelan más con el gráfico de los residuos.
+-   Son programas con rankings pobres pero que el modelo predice como mejores de lo que son:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+#  atípicos
+nrc_all |> filter(.pred < 20 & rank > 40)
+```
+
+Predichos contra cada predictor:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# Research
+p3 <- ggplot(nrc_all, aes(x = research, y = .pred)) +
+    geom_point() +
+    theme(aspect.ratio = 1)
+# Student outcomes
+p4 <- ggplot(nrc_all, aes(x = student, y = .pred)) +
+    geom_point() +
+    theme(aspect.ratio = 1)
+# Diversity
+p5 <- ggplot(nrc_all, aes(x = diversity, y = .pred)) +
+    geom_point() +
+    theme(aspect.ratio = 1)
+
+p3 + p4 + p5
+```
+
+Hay una relación fuerte entre `research` y los valores predichos, que muestra que el modelo usa principalmente `research` como predictora.
+
+### Parte 9: Predecir sobre datos nuevos
+
+Generamos una grilla con nuevos valores para predecir: todas las combinaciones de
+
+-   `research = c(10, 40, 70)`
+-   `student = c(10, 40, 70)`
+-   `diversity = c(10, 40, 70)`
+
+1.  Genere la grilla con `expand_grid()` ([documentación](https://tidyr.tidyverse.org/reference/expand_grid.html)).
+2.  Calcule los valores predichos para la nueva grilla y su intervalo de confianza (`predict()` con `type = "conf_int"`).
+3.  Agregue las predicciones a la grilla con `augment()`.
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# Prediciendo nuevos datos
+# Generar un nuevo conjunto de datos usando expand_grid()
+new_points <- expand_grid(
+    research = c(10, 40, 70),
+    student = c(10, 40, 70),
+    diversity = c(10, 40, 70)
+)
+
+new_points
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# Predecimos los nuevos datos usando el modelo corriente
+mean_pred <- predict(lm_fit, new_data = new_points)
+
+# Derivamos los intervalos de confianza
+conf_int_pred <- predict(lm_fit, new_data = new_points, type = "conf_int")
+
+head(mean_pred)
+head(conf_int_pred)
+```
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# Extraemos los residuos y los valores ajustados, y los
+# agregamos a la grilla en un data frame
+new_points <- broom::augment(lm_fit, new_data = new_points)
+new_points
+```
+
+El objetivo final es ajustar modelos que generen predicciones para datos futuros.
+
+## ¡Tu turno!
+
+Ahora les toca a ustedes. Los siguientes ejercicios usan los objetos construidos en la Parte principal (`nrc`, `lm_mod`, `lm_fit`, `nrc_all`, `new_points`).
+
+### Ejercicio 1
+
+Hacer un gráfico de los valores predichos vs los valores observados y los nuevos datos coloreados en rojo. ¿Qué pueden decir de lo que ven?
+
+`r hide("Ver solución")`
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# Grafico los datos predichos y los observados, coloreo los nuevos puntos
+```
+
+Lo que aprendimos:
+
+-   Los nuevos puntos son generados con sólo tres valores de `research`, por eso vemos tres líneas verticales.
+-   Los valores predichos de `rank` para estos puntos tienen mayor variabilidad que los datos observados.
+-   Es probable que sea debido a que las combinaciones de valores en los nuevos datos son distintas a las combinaciones existentes en los observados.
+
+`r unhide()`
+
+### Ejercicio 2
+
+Explorar gráficamente si hay interacción entre alguna de las variables.
+
+`r hide("Ver solución")`
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+
+```
+
+Recordemos: hay interacción entre dos variables si el efecto de una variable independiente sobre la respuesta cambia según otra variable independiente (como vimos con `TV` y `Radio` en la Sección 0). Según estas visualizaciones, ¿se ven indicios de interacción entre las variables? A diferencia de Advertising, acá no se ve un cambio sistemático de pendiente según el color: los indicios de interacción son débiles.
+
+`r unhide()`
+
+### Ejercicio 3
+
+Incluir la interacción de `diversity` y `research` en el modelo. ¿La interacción es significativa?
+
+`r hide("Ver solución")`
+
+Es sencillo usando expresiones de tipo fórmula, pero no todos los motores para modelos lineales las aceptan. Hay dos formas de incluir la interacción entre `x` y `z`:
+
+-   `x:z` incluye sólo la interacción entre `x` y `z`.
+-   `x*z` incluye la interacción además de los efectos principales: es la forma corta de `x + z + x:z`.
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+
+```
+
+La interacción `research:diversity` no es significativa (valor $p$ grande): no hay evidencia de que el efecto de `research` sobre `rank` cambie según `diversity`.
+
+Para los motores sin interfase de fórmula podemos construir la interacción a mano con `fit_xy()`:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+
+```
+
+`r unhide()`
+
+### Ejercicio 4
+
+📖 [TMwR cap. 5 — Spending our data](https://www.tmwr.org/splitting)
+
+Explorá el paquete `rsample` para subdividir la muestra en entrenamiento y testeo, 2/3 para entrenar y 1/3 para testear. Nombrá al conjunto de entrenamiento `nrc_train` y al conjunto de testeo `nrc_test`. Luego ajustá el modelo con todos los regresores usando el conjunto de entrenamiento y resumí el ajuste.
+
+`r hide("Ver solución")`
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# Subdivido la muestra en entrenamiento y testeo usando el paquete rsample
+
+```
+
+Fijamos la semilla (`set.seed(123)`) para que la partición sea reproducible. Ajustamos el modelo con los datos de entrenamiento:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# Ajustamos el modelo con los datos de entrenamiento
+
+```
+
+Miramos el ajuste:
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+
+```
+
+`r unhide()`
+
+### Ejercicio 5
+
+📖 [TMwR cap. 9 — Judging model effectiveness](https://www.tmwr.org/performance)
+
+Usando `metrics()` del paquete `yardstick` obtené métricas para evaluar el modelo con el conjunto de testeo.
+
+`r hide("Ver solución")`
+
+`metrics()` es una función del paquete `yardstick`, función general para estimar performance. Para regresión reporta `rmse`, `rsq` y `mae` (raíz del MSE, $R^2$ y media del error absoluto).
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# broom::augment() es una forma fácil de obtener valores
+# predichos y residuos
+
+```
+
+Estas métricas están calculadas con datos que el modelo **no** vio al entrenarse: son una medida honesta (no optimista) de su capacidad predictiva, a diferencia del $R^2$ de entrenamiento.
+
+`r unhide()`
+
+### Ejercicio 6
+
+Ajustá el modelo de regresión con todos los regresores con el conjunto de entrenamiento y visualizá el ajuste del modelo, residuos...
+
+`r hide("Ver solución")`
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# Graficamos ajustados y residuos de los datos de entrenamiento
+
+```
+
+Los cuatro paneles resumen el diagnóstico: QQ-plot de los residuos (¿normalidad?), residuos vs ajustados (¿patrones? ¿varianza constante?), histograma con densidad de los residuos, y observado vs predicho (calidad global del ajuste).
+
+`r unhide()`
+
+### Ejercicio 7
+
+Graficá el modelo ajustado contra cada predictor.
+
+`r hide("Ver solución")`
+
+```{r}
+#| attr-output: '.details summary="Resultado"'
+# Grafico el modelo ajustado contra cada predictor
+
+```
+
+De nuevo se confirma lo que venimos viendo: los valores ajustados (azul) siguen de cerca a `research` y son casi planos respecto a `student` y `diversity`.
+
+`r unhide()`

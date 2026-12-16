@@ -1,0 +1,595 @@
+---
+title: "Laboratorio: Datos faltantes, interpretabilidad y boosting"
+subtitle: "Aprendizaje Estadístico Supervisado 2026 | IESTA - Udelar"
+author: "Tu nombre"
+date: '2026-11-23'
+quarto-required: ">=1.3.0"
+lang: es
+format:
+    html:
+        code-fold: true
+        code-summary: "Ver el código"
+        toc: true
+        toc-depth: 3
+        page-layout: full
+        embed-resources: true
+        self-contained-math: true
+execute:
+  warning: false
+  message: false
+params:
+  hide_answers: true
+---
+
+## Requisitos mínimos
+
+- RStudio \>= 2023.12.1
+
+- R \>= 4.4.0
+
+- Quarto \>= 1.3.0
+
+#### Configuración del ambiente
+
+##### Instalación
+
+```{r}
+#| eval: false
+pkg <- c(
+    "tidyverse", # Manipulación de datos y gráficos (incluye ggplot2 y dplyr).
+    "tidymodels", # parsnip, recipes, rsample, yardstick, tune...
+    "naniar", # Explorar y visualizar datos faltantes.
+    "UpSetR", # Lo usa naniar para gg_miss_upset().
+    "AmesHousing", # Los datos de Ames sin procesar, con sus faltantes.
+    "ISLR2", # Los datos Default para el ejercicio de boosting.
+    "ranger", # Motor del bosque.
+    "ppforest2", # Árboles y bosques de proyección (PPtree y PPforest).
+    "xgboost", # Motor del boosting.
+    "lightgbm", # Otro motor del boosting.
+    "bonsai", # Registra lightgbm como motor de boost_tree().
+    "DALEX", # Interpretabilidad agnóstica al modelo.
+    "DALEXtra" # El puente entre DALEX y tidymodels.
+)
+
+# Esto es necesario solamente una vez
+
+install.packages(pkg)
+```
+
+##### Carga de paquetes en la sesión
+
+```{r}
+library(tidyverse)
+library(tidymodels)
+library(naniar)
+library(ppforest2)
+library(bonsai)
+library(DALEXtra)
+
+tidymodels_prefer()
+```
+
+`DALEXtra` carga a `DALEX`. Los motores `ranger` y `xgboost` los llama `parsnip`. `ppforest2` y `bonsai` hay que cargarlos: el primero registra `pp_tree()` y `pp_rand_forest()`, y el segundo el motor `lightgbm`.
+
+📖 Referencias:
+
+- [Interpretable Machine Learning](https://christophm.github.io/interpretable-ml-book/) de Christoph Molnar: los capítulos de PDP, ICE y ALE, en los que se basan las diapositivas.
+- [Tidy Modeling with R, cap. 18: Explaining models and predictions](https://www.tmwr.org/explain), que usa los mismos datos y las mismas funciones que este lab.
+- [`naniar`](https://naniar.njtierney.com): la viñeta [Getting started](https://naniar.njtierney.com/articles/naniar.html) y la [galería de visualizaciones](https://naniar.njtierney.com/articles/naniar-visualisation.html).
+- [ISLR 8.2.3](https://www.statlearning.com/) para boosting, y la documentación de [`boost_tree()`](https://parsnip.tidymodels.org/reference/boost_tree.html).
+
+### El recorrido
+
+El lab tiene cuatro partes cortas y cada una termina con un ejercicio. Casi todo usa las casas de Ames en la versión cruda (`ames_raw` del paquete `AmesHousing`), que a diferencia de la de las diapositivas trae faltantes.
+
+```{mermaid}
+flowchart LR
+  A["<b>Parte 1</b><br/>datos faltantes<br/>naniar"] --> B["<b>Parte 2</b><br/>PDP · ICE · ALE<br/>DALEX"]
+  B --> C["<b>Parte 3</b><br/>boosting<br/>xgboost · lightgbm"]
+  C --> D["<b>Parte 4</b><br/>tuneo<br/>árboles y tasa"]
+```
+
+## Parte 1: Datos faltantes con `naniar`
+
+`ames_raw` tiene 2930 casas vendidas en Ames (Iowa) entre 2006 y 2010 y 82 variables.
+
+```{r}
+#| code-fold: false
+#| attr-output: '.details summary="Resultado"'
+ames_raw <- AmesHousing::ames_raw
+
+prop_miss(ames_raw)
+prop_complete_case(ames_raw)
+```
+
+Falta menos del 6% de las celdas, pero no hay ni una fila completa: un `drop_na()` sobre esta tabla nos deja con cero casas. `gg_miss_var()` muestra cuánto falta en cada variable.
+
+```{r}
+#| code-fold: false
+#| fig-width: 8
+#| fig-height: 5
+ames_raw |>
+    select(where(anyNA)) |>
+    gg_miss_var(show_pct = TRUE)
+```
+
+`Pool QC` es la calidad de la piscina y falta en el 99.6% de las casas. Esas casas no tienen piscina: la [documentación de los datos](https://jse.amstat.org/v19n3/decock/DataDocumentation.txt) dice que `NA` significa "No Pool". Lo mismo pasa con `Alley`, `Fence` y las variables de garaje. Son **faltantes estructurales**, el dato no existe porque la pregunta no aplica. `Lot Frontage`, el frente del terreno sobre la calle, es otro caso: todos los terrenos tienen frente y en el 17% de las casas no se registró.
+
+Nos quedamos con un subconjunto de variables, las del ejemplo de las diapositivas más el terreno y el garaje.
+
+```{r}
+#| code-fold: false
+#| attr-output: '.details summary="Resultado"'
+ames <- ames_raw |>
+    select(
+        Sale_Price = SalePrice, Neighborhood, `Bldg Type`, `Overall Qual`,
+        `Gr Liv Area`, `Year Built`, `Lot Frontage`, `Lot Area`,
+        `Garage Type`, `Garage Yr Blt`, `Garage Area`
+    ) |>
+    rename_with(\(x) str_replace_all(x, " ", "_")) |>
+    mutate(across(where(is.character), as.factor))
+
+miss_var_summary(ames)
+```
+
+`vis_miss()` dibuja la tabla entera, con una columna por variable y una fila por casa, y `gg_miss_upset()` cuenta qué variables faltan a la vez.
+
+```{r}
+#| code-fold: false
+#| fig-width: 9
+#| fig-height: 4.5
+vis_miss(ames)
+```
+
+```{r}
+#| code-fold: false
+#| fig-width: 9
+#| fig-height: 4.5
+gg_miss_upset(ames)
+```
+
+Cada barra cuenta las casas con exactamente esa combinación de faltantes. A 479 les falta sólo el frente, a 146 el tipo y el año del garaje, y a 11 las tres cosas. Sumando las dos últimas, el tipo y el año del garaje faltan juntos en 157 casas, que son las que no tienen garaje. El frente del terreno falta casi siempre solo.
+
+Para ver de qué depende un faltante, `naniar` usa la **matriz sombra**: `bind_shadow()` le pega a la tabla una columna gemela por cada variable, con sufijo `_NA`, que vale `NA` o `!NA`. Con esas columnas se puede agrupar o colorear con el `dplyr` y el `ggplot2` de siempre.
+
+```{r}
+#| code-fold: false
+#| fig-width: 8
+#| fig-height: 4
+ames |>
+    bind_shadow() |>
+    ggplot(aes(x = Lot_Area, fill = Lot_Frontage_NA)) +
+    geom_density(alpha = 0.5) +
+    scale_x_log10() +
+    labs(x = "Superficie del terreno (escala log)", y = "Densidad", fill = "Lot_Frontage")
+```
+
+Las casas sin frente registrado tienen terrenos más grandes, así que el faltante no es al azar. `geom_miss_point()` es un `geom_point()` que no descarta los faltantes y los dibuja sobre el margen.
+
+```{r}
+#| code-fold: false
+#| fig-width: 8
+#| fig-height: 4.5
+ggplot(ames, aes(x = Lot_Area, y = Lot_Frontage)) +
+    geom_miss_point(alpha = 0.5) +
+    scale_x_log10() +
+    labs(x = "Superficie del terreno (escala log)", y = "Frente del terreno")
+```
+
+### Antes de modelar
+
+Los faltantes estructurales se recodifican: las casas sin garaje pasan a tener un nivel propio en `Garage_Type` y como año del garaje toman el de la casa. También corregimos un garaje fechado en 2207, un error de tipeo que `replace_with_na()` convierte en `NA`. El frente del terreno hay que imputarlo, y lo hacemos con la mediana adentro de la receta. Los métodos de imputación quedan fuera de este lab.
+
+```{r}
+#| code-fold: false
+ames <- ames |>
+    replace_with_na(replace = list(Garage_Yr_Blt = 2207)) |>
+    mutate(
+        Garage_Type = fct_na_value_to_level(Garage_Type, level = "Sin_garage"),
+        Garage_Yr_Blt = coalesce(Garage_Yr_Blt, Year_Built) # si Garage_Yr_Blt es NA se usa Year_Built como valor.
+    )
+
+set.seed(501)
+ames_split <- initial_split(ames, prop = 0.80)
+ames_train <- training(ames_split)
+ames_test <- testing(ames_split)
+
+rec_ames <- recipe(Sale_Price ~ ., data = ames_train) |>
+    step_impute_median(Lot_Frontage, Garage_Area)
+```
+
+### Ejercicio 1
+
+Los datos `airquality` vienen con R: mediciones diarias de ozono (`Ozone`), radiación solar (`Solar.R`), viento (`Wind`) y temperatura (`Temp`) en Nueva York, de mayo a setiembre de 1973.
+
+```{r}
+#| code-fold: false
+aire <- as_tibble(airquality)
+```
+
+¿Cuántos faltantes hay y en qué variables? ¿Faltan juntas? ¿El faltante de `Ozone` depende del mes? Hacé también un gráfico de `Ozone` contra `Solar.R` que no esconda los faltantes.
+
+Pistas: `miss_var_summary()`, `gg_miss_upset()`, `gg_miss_fct()`, `geom_miss_point()`.
+
+```{r}
+gg_miss_var(airquality)
+```
+
+La mayor cantidad de datos faltantes están en `Ozone`, también hay NA en `Solar.R`.
+
+```{r}
+vis_miss(airquality)
+```
+
+No necesariamente los datos faltantes en `Solar.R` coinciden en observaciones con los NA en `Ozone`.
+
+```{r, warning=FALSE}
+gg_miss_upset(airquality)
+```
+
+Solo 2 de las 5 obs. NA en `Solar.R` coinciden con datos faltantes en `Ozone`.
+
+```{r}
+gg_miss_fct(airquality, fct=Month) # Solo para variables categoricas 
+```
+
+Parece que hay datos faltantes de `Ozone` en todos los meses pero hay mayor acumulación de los mismos en el mes 6.
+
+## Parte 2: Interpretabilidad con `DALEX`
+
+Ajustamos un bosque para el precio de venta.
+
+```{r}
+#| code-fold: false
+#| attr-output: '.details summary="Resultado"'
+rf_model <- rand_forest(trees = 500) |>
+    set_engine("ranger") |>
+    set_mode("regression")
+
+set.seed(2026)
+rf_fit <- workflow() |>
+    add_recipe(rec_ames) |>
+    add_model(rf_model) |>
+    fit(data = ames_train)
+
+augment(rf_fit, new_data = ames_test) |>
+    rmse(truth = Sale_Price, estimate = .pred)
+```
+
+Son 500 árboles promediados y no hay un dibujo que los explique. Los gráficos de las diapositivas son **agnósticos al modelo**: sólo necesitan pedirle predicciones.
+
+`DALEX` trabaja con un objeto que llama *explainer*, que junta el modelo, los predictores sobre los que se calculan las explicaciones y la respuesta. `explain_tidymodels()` lo arma a partir de un workflow ajustado.
+
+```{r}
+#| code-fold: false
+predictores_train <- ames_train |> select(-Sale_Price)
+
+explainer_rf <- explain_tidymodels(
+    model = rf_fit,
+    data = predictores_train,
+    y = ames_train$Sale_Price,
+    label = "bosque",
+    verbose = FALSE
+)
+```
+
+### Dependencia parcial (PDP)
+
+El PDP muestra cómo cambia la predicción promedio cuando movemos $x_S$ y dejamos el resto de las variables como están.
+
+$$\hat f_{x_S}(x_S) = \frac{1}{n}\sum_{i = 1}^ n \hat f(x_S, x_C^{(i)})$$
+
+Todos los gráficos de esta parte salen de `model_profile()`. Por defecto calcula el PDP sobre una muestra de `N = 100` observaciones; acá pedimos 500.
+
+```{r, warning=FALSE}
+#| code-fold: false
+#| fig-width: 7
+#| fig-height: 4
+set.seed(1805)
+pdp_area <- model_profile(explainer_rf, N = 500, variables = "Gr_Liv_Area")
+
+plot(pdp_area) +
+    geom_rug(data = ames_train, aes(x = Gr_Liv_Area), inherit.aes = FALSE, alpha = 0.1)
+```
+
+El precio predicho sube con la superficie hasta unos 3500 pies cuadrados y después se aplana. El `geom_rug()` muestra que por encima de 3000 casi no hay casas, así que esa meseta se apoya en muy pocos datos (y un bosque no extrapola). Para calcular la curva se le pusieron 3000 pies cuadrados a todas las casas, también a las más chicas de `OldTown`.
+
+Con un predictor categórico se fuerza a todas las observaciones a cada categoría, una por vez.
+
+```{r}
+#| code-fold: false
+#| fig-width: 7
+#| fig-height: 4
+set.seed(1805)
+pdp_tipo <- model_profile(
+    explainer_rf,
+    N = 500,
+    variables = "Bldg_Type",
+    variable_type = "categorical"
+)
+
+plot(pdp_tipo)
+```
+
+Las barras son casi iguales, aunque los precios medios observados por tipo difieren en decenas de miles de dólares. El promedio observado mezcla el tipo de vivienda con la superficie, el barrio y el año. El PDP cambia sólo la etiqueta, y para el bosque esa etiqueta sola mueve poco la predicción.
+
+### Curvas ICE
+
+El PDP es un promedio y puede tapar comportamientos distintos. Las curvas ICE son el paso anterior, una por observación. `model_profile()` ya las calculó y se piden con `geom = "profiles"`.
+
+```{r}
+#| code-fold: false
+#| fig-width: 7
+#| fig-height: 4.5
+set.seed(1805)
+pdp_year <- model_profile(explainer_rf, N = 500, variables = "Year_Built")
+
+plot(pdp_year, geom = "profiles") # geom = "profiles" es para ICE
+```
+
+La línea gruesa es el PDP y las finas son las ICE de las 500 casas. Están desparramadas en vertical porque cada casa arranca de un nivel de precio distinto, y así cuesta ver si tienen la misma forma.
+
+### ICE centrado
+
+Se le resta a cada curva su valor en un punto de referencia $a$:
+
+$$ICE_j^{(i)}(x_j) =\hat f(x_j, x_{-j}^{(i)})- \hat f(a,x_{-j}^{(i)})$$
+
+`DALEX` no trae la opción, pero las curvas están en `cp_profiles` y son unas pocas líneas de `dplyr`. Tomamos como referencia el menor año de la grilla.
+
+```{r}
+#| code-fold: false
+#| fig-width: 7
+#| fig-height: 4.5
+ice_centrado <- as_tibble(pdp_year$cp_profiles) |>
+    group_by(`_ids_`) |>
+    mutate(yhat_c = `_yhat_` - `_yhat_`[which.min(Year_Built)]) |>
+    ungroup()
+
+pdp_centrado <- ice_centrado |>
+    group_by(Year_Built) |>
+    summarise(yhat_c = mean(yhat_c))
+
+ggplot(ice_centrado, aes(x = Year_Built, y = yhat_c)) +
+    geom_line(aes(group = `_ids_`), alpha = 0.05, color = "gray50") +
+    geom_line(data = pdp_centrado, color = "midnightblue", linewidth = 1.2) +
+    labs(x = "Año de construcción", y = "Diferencia de predicción respecto del año más antiguo")
+```
+
+Centradas, las curvas se abren en abanico. Para algunas casas ser nueva casi no cambia el precio predicho y para otras lo sube en 50 mil dólares o más. Eso indica que el bosque encontró interacciones entre `Year_Built` y otros predictores, cosa que en el PDP no se ve.
+
+### Predictores correlacionados: M-plot y ALE
+
+El PDP supone que $x_S$ no está correlacionada con el resto. El año de la casa y el del garaje no lo cumplen:
+
+```{r}
+#| code-fold: false
+#| attr-output: '.details summary="Resultado"'
+cor(ames_train$Year_Built, ames_train$Garage_Yr_Blt)
+```
+
+Para el PDP de `Year_Built` en 2005 se les pone ese año a todas las casas, y aparecen casas de 2005 con garajes de 1920 que el modelo nunca vio. Las diapositivas presentan dos alternativas. El **M-plot** promedia sólo sobre las casas que de verdad tienen un año cercano. El **ALE** hace lo mismo pero con diferencias de predicción dentro de cada intervalo, que después acumula.
+
+En `DALEX` son el mismo `model_profile()` con `type = "conditional"` y `type = "accumulated"`. Para ponerlos en un solo gráfico les cambiamos la etiqueta, que es lo que `plot()` usa para el color.
+
+```{r}
+#| code-fold: false
+#| fig-width: 9
+#| fig-height: 4.5
+set.seed(1805)
+mplot_year <- model_profile(explainer_rf, N = 500, variables = "Year_Built", type = "conditional")
+
+set.seed(1805)
+ale_year <- model_profile(explainer_rf, N = 500, variables = "Year_Built", type = "accumulated")
+
+comparar_perfiles <- function(...) {
+    perfiles <- list(...)
+    for (nombre in names(perfiles)) {
+        perfiles[[nombre]]$agr_profiles$`_label_` <- nombre
+    }
+    do.call(plot, unname(perfiles))
+}
+
+comparar_perfiles(PDP = pdp_year, `M-plot` = mplot_year, ALE = ale_year)
+```
+
+Hay que comparar la forma de las curvas y no la altura, porque el ALE se define a menos de una constante.
+
+El M-plot es el que da distinto: recorre más de 90 mil dólares entre las casas más viejas y las más nuevas, contra menos de 40 mil de los otros dos. Es el problema que marcaban las diapositivas. Al promediar sobre las casas que tienen cada año, el M-plot le carga a `Year_Built` todo lo que viene con ser una casa nueva (garaje nuevo, mejor calidad, más superficie). El ALE usa diferencias y aísla el efecto del año.
+
+El PDP y el ALE tienen casi la misma forma, con el mismo escalón a mediados de los 80. Que haya combinaciones imposibles no garantiza que el PDP salga distorsionado. Depende de qué prediga el modelo en esa zona, y un bosque predice ahí valores parecidos a los de las casas que sí vio.
+
+### Comparar modelos: PPtree y PPforest
+
+Los perfiles también sirven para comparar modelos. En el lab de árboles vimos los árboles y bosques de proyección de `ppforest2`, que cortan por combinaciones lineales de las variables en vez de por una sola. El paquete tiene modo regresión, con los mismos `pp_tree()` y `pp_rand_forest()`.
+
+`ppforest2` acepta factores: con la interfaz de fórmula los convierte en variables indicadoras, y en una receta alcanza con un `step_dummy()`. En estos datos, de todos modos, incluirlos sale mal. Con las indicadoras adentro (las de barrio son 27) los árboles casi no logran cortar (el aviso habla de nodos degenerados) y el RMSE de test pasa de unos 29 mil dólares a más de 60 mil. Por eso acá ajustamos los dos modelos sólo con los siete predictores numéricos.
+
+```{r}
+#| code-fold: false
+#| attr-output: '.details summary="Resultado"'
+rec_pp <- rec_ames |>
+    step_rm(all_nominal_predictors())
+
+set.seed(2026)
+pptree_fit <- workflow() |>
+    add_recipe(rec_pp) |>
+    add_model(pp_tree() |> set_engine("ppforest2") |> set_mode("regression")) |>
+    fit(data = ames_train)
+
+set.seed(2026)
+ppforest_fit <- workflow() |>
+    add_recipe(rec_pp) |>
+    add_model(pp_rand_forest(trees = 100) |> set_engine("ppforest2") |> set_mode("regression")) |>
+    fit(data = ames_train)
+
+bind_rows(
+    bosque = augment(rf_fit, new_data = ames_test) |> rmse(truth = Sale_Price, estimate = .pred),
+    PPtree = augment(pptree_fit, new_data = ames_test) |> rmse(truth = Sale_Price, estimate = .pred),
+    PPforest = augment(ppforest_fit, new_data = ames_test) |> rmse(truth = Sale_Price, estimate = .pred),
+    .id = "modelo"
+)
+```
+
+El PPforest queda cerca del bosque aunque usa menos predictores, y el PPtree solo queda bastante más lejos. Al ajustarlos `ppforest2` avisa que algunos nodos no se pudieron cortar (*degenerate nodes*); el modelo se ajusta igual.
+
+Los explainers se arman con los mismos datos que el del bosque, porque es la receta de cada workflow la que descarta los factores.
+
+```{r}
+#| code-fold: false
+#| fig-width: 7
+#| fig-height: 4
+explainer_pptree <- explain_tidymodels(
+    model = pptree_fit,
+    data = predictores_train,
+    y = ames_train$Sale_Price,
+    label = "PPtree",
+    verbose = FALSE
+)
+
+explainer_ppforest <- explain_tidymodels(
+    model = ppforest_fit,
+    data = predictores_train,
+    y = ames_train$Sale_Price,
+    label = "PPforest",
+    verbose = FALSE
+)
+
+set.seed(1805)
+pdp_area_pptree <- model_profile(explainer_pptree, N = 500, variables = "Gr_Liv_Area")
+
+set.seed(1805)
+pdp_area_ppforest <- model_profile(explainer_ppforest, N = 500, variables = "Gr_Liv_Area")
+
+plot(pdp_area, pdp_area_pptree, pdp_area_ppforest)
+```
+
+Hasta los 2500 pies cuadrados los tres dicen lo mismo. El PDP del bosque está hecho de escalones chicos, porque cada árbol corta en un valor de `Gr_Liv_Area`. Los de proyección son curvas suaves: el corte es sobre una combinación de variables, y al mover la superficie cada casa lo cruza en un punto distinto. Por encima de 3000, donde casi no hay datos, el bosque se aplana y el PPtree sigue subiendo hasta pasar los 350 mil dólares. El PPforest queda en el medio.
+
+### Ejercicio 2
+
+Con `airquality`, ajustá un bosque para `Ozone` con `Solar.R`, `Wind`, `Temp` y `Month`. Los días sin medición de ozono se descartan (la respuesta no se imputa) y `Solar.R` se imputa con la mediana en la receta. Como hay pocos datos, usá todos, sin partir en entrenamiento y test.
+
+Armá el explainer, graficá el PDP de `Temp` con sus curvas ICE y comparalo con el ALE. ¿Cómo es el efecto de la temperatura? ¿Las curvas ICE son paralelas? ¿Cambia algo con el ALE?
+
+```{r}
+# Escribí tu solución acá
+
+```
+
+## Parte 3: Boosting con `xgboost` y `lightgbm`
+
+En el lab de árboles quedó pendiente boosting: árboles chicos ajustados en secuencia, cada uno sobre los residuos que dejaron los anteriores. En `parsnip` es `boost_tree()`. Los dos motores más usados son `xgboost` y `lightgbm`; el segundo lo agrega el paquete `bonsai`. Los tres parámetros de tuneo de las diapositivas tienen estos nombres:
+
+| `boost_tree()` | Qué controla                   | En `xgboost` | En `lightgbm`    |
+|----------------|--------------------------|----------------|----------------|
+| `trees`        | Cantidad de árboles, $B$       | `nrounds`    | `num_iterations` |
+| `learn_rate`   | Tasa de aprendizaje, $\lambda$ | `eta`        | `learning_rate`  |
+| `tree_depth`   | Profundidad de cada árbol, $d$ | `max_depth`  | `max_depth`      |
+
+La especificación es la misma para los dos y sólo cambia `set_engine()`. La receta sí cambia. Cuando el workflow lleva una receta, a `xgboost` hay que pasarle los factores ya convertidos en variables indicadoras (con una fórmula, `parsnip` los convierte solo). `lightgbm` trabaja con los factores como vienen.
+
+```{r}
+#| code-fold: false
+#| attr-output: '.details summary="Resultado"'
+rec_boost <- rec_ames |>
+    step_dummy(all_nominal_predictors())
+
+boost_model <- boost_tree(trees = 100, learn_rate = 0.1) |>
+    set_mode("regression")
+
+set.seed(2026)
+xgb_fit <- workflow() |>
+    add_recipe(rec_boost) |>
+    add_model(boost_model |> set_engine("xgboost")) |>
+    fit(data = ames_train)
+
+set.seed(2026)
+lgb_fit <- workflow() |>
+    add_recipe(rec_ames) |>
+    add_model(boost_model |> set_engine("lightgbm")) |>
+    fit(data = ames_train)
+
+bind_rows(
+    bosque = augment(rf_fit, new_data = ames_test) |> rmse(truth = Sale_Price, estimate = .pred),
+    PPforest = augment(ppforest_fit, new_data = ames_test) |> rmse(truth = Sale_Price, estimate = .pred),
+    xgboost = augment(xgb_fit, new_data = ames_test) |> rmse(truth = Sale_Price, estimate = .pred),
+    lightgbm = augment(lgb_fit, new_data = ames_test) |> rmse(truth = Sale_Price, estimate = .pred),
+    .id = "modelo"
+)
+```
+
+Los dos boosting y el bosque predicen casi igual de bien, con el PPforest un poco atrás. Como los gráficos de la Parte 2 son agnósticos al modelo, para el boosting sirve el mismo código cambiando el explainer.
+
+```{r}
+#| code-fold: false
+#| fig-width: 8
+#| fig-height: 4.5
+explainer_xgb <- explain_tidymodels(
+    model = xgb_fit,
+    data = predictores_train,
+    y = ames_train$Sale_Price,
+    label = "xgboost",
+    verbose = FALSE
+)
+
+explainer_lgb <- explain_tidymodels(
+    model = lgb_fit,
+    data = predictores_train,
+    y = ames_train$Sale_Price,
+    label = "lightgbm",
+    verbose = FALSE
+)
+
+set.seed(1805)
+pdp_area_xgb <- model_profile(explainer_xgb, N = 500, variables = "Gr_Liv_Area")
+
+set.seed(1805)
+pdp_area_lgb <- model_profile(explainer_lgb, N = 500, variables = "Gr_Liv_Area")
+
+plot(pdp_area, pdp_area_ppforest, pdp_area_xgb, pdp_area_lgb)
+```
+
+Las cuatro curvas van juntas hasta los 2500 pies cuadrados y después se separan. Son las casas muy grandes, que son pocas: el bosque promedia y aplana, y los dos boosting siguieron corrigiendo sus residuos hasta ajustarlas, por lo que terminan más arriba. El PPforest es el único sin escalones. Con errores de test parecidos, los modelos difieren en la zona con menos datos.
+
+### Ejercicio 3
+
+Con los datos `Default` de `ISLR2`, ajustá un boosting de clasificación que prediga si un cliente entra en default. Partí los datos con 2/3 para entrenamiento y usá `trees = 500`, `learn_rate = 0.01` y `tree_depth = 5`. En el conjunto de test calculá la matriz de confusión, la exactitud, la sensibilidad y el AUC. ¿Es un buen clasificador?
+
+```{r}
+#| code-fold: false
+default <- as_tibble(ISLR2::Default)
+```
+
+```{r}
+# Escribí tu solución acá
+
+```
+
+## Parte 4: Tuneo del boosting
+
+En un bosque la cantidad de árboles no se tunea: se ponen suficientes y agregar más no empeora nada. En boosting cada árbol corrige a los anteriores, así que `trees` y `learn_rate` deciden cuánto se ajusta el modelo a los datos de entrenamiento y hay que elegirlos por validación cruzada.
+
+### Ejercicio 4
+
+Volvemos a Ames, con `xgboost`, la receta `rec_boost` y estos pliegues:
+
+```{r}
+#| code-fold: false
+set.seed(1001)
+ames_folds <- vfold_cv(ames_train, v = 5)
+```
+
+**4.1.** Convergencia. Con `learn_rate = 0.1`, estimá el RMSE por validación cruzada para una grilla de `trees` que vaya de 5 a 5000. ¿Con cuántos árboles se estabiliza el error? ¿Qué pasa si se siguen agregando?
+
+```{r}
+# Escribí tu solución acá
+
+```
+
+**4.2.** Cruzá 10, 100, 300, 500 y 1000 árboles con tasas de aprendizaje de 0.01, 0.02, 0.03, 0.05 y 0.1. Graficá el RMSE de validación cruzada, elegí la mejor combinación y calculá su RMSE en test. ¿Cuánto importa tunear?
+
+```{r}
+# Escribí tu solución acá
+
+```

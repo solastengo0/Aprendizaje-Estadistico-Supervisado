@@ -1,0 +1,1960 @@
+---
+title: "Proyecto Aprendizaje Estadístico Supervisado"
+author: "Valentina Rodriguez B., Macarena Perdomo, Sol Astengo"
+date: today
+lang: es
+format:
+  html:
+    toc: true
+    number-sections: true
+    code-fold: true
+    code-summary: "Ver código"
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+# Descripción
+
+Vamos a trabajar con un conjunto de datos de la FCEA, contamos con reigistros administrativos de los estudiantes de la carrera de Contador Público de la UDELAR tomando como población a los estudiantes de la generación 2019. Se cuentan con datos personales (incluye datos ingresados al momento de la inscripción y datos del formulario estadístico) y datos de resultados de las actividades rendidas desde la inscripción en 2019 hasta diciembre 2023.
+
+La variable de interés es el abandono o desvinculación académica, para este proyecto se define que un estudiante abandona si no cuenta con actividad en el último año del período de datos a analizar, en este caso, si no cuenta con actividad durante todo el 2023.
+
+En la carpeta tiene un conjunto de datos que están depurados para facilitar el análisis (Dats_Depurados). En esa carpeta hay dos archivos .dta. El archivo `cdores_gen2019_id.dta` tiene datos personales para los estudiantes inscriptos en 2019 a contador público. El archivo `resultados.dta` tiene los resultados obtenidos para las distintas materias, la nota entre otros.
+
+Algunas librerías que necesitás para leer los datos
+
+```{r ,echo = TRUE }
+library(haven)
+library(here)
+```
+
+Código para leer los datos
+
+```{r, echo = TRUE}
+persona <- read_dta(here("Datos_Depurados","cdores gen2019_id.dta"))
+resultados<- read_dta(here("Datos_Depurados","resultados.dta"))
+
+mapeos_dpto<- readxl::read_xlsx(here("Datos_Depurados","Mapeos.xlsx"),
+                                sheet = "Departamentos")
+mapeos_tr<- readxl::read_xlsx(here("Datos_Depurados","Mapeos.xlsx"),
+                              sheet = "Tipo_Resultado")
+mapeos_ta<- readxl::read_xlsx(here("Datos_Depurados","Mapeos.xlsx"),
+                              sheet = "Tipo_Aprobacion")
+
+```
+
+Para simplificar en la Hackathon te vamos a dar un preporcesamiento adicional donde se construyen algunas variables de interés, sin embargo es deseable que para la entrega del trabajo final revises esto y puedas modificar e incorporar nuevas variables dentro de los datos depurados.
+
+# Construcción de variables
+
+Para el armado del dataset final, comenzamos transformando los tipos de datos de las variables para asegurar que estén guardadas correctamente y luego generamos tanto nuevas variables descriptivas de interés para el modelo, como la variable de respuesta "EsAbandono" que indica 1 si el estudiante abandonó o 0 en caso que no, según el criterio definido anteriormente.
+
+A su vez se eliminaron del dataset observaciones que no cumplen los siguientes criterios:
+
+- Estudiantes que solo se inscribieron y no tuvieron más actividad
+- Estudiantes egresados
+
+Finalmente obtenemos un dataset con 914 observaciones y 46 variables explicativas.
+
+En el Anexo 1 se detallan el total de variables utilizadas, los valores que toman y una breve descripción de las mismas.
+
+```{r, echo = TRUE, message=FALSE, include=FALSE}
+library(tidyverse)
+
+persona <- persona %>% select(id, creditos_obtenidos, fecha_insc, 
+                              insc_1er_sem,insc_2do_sem, dpto_nac,
+                              sd_4_fe, ascendencia_principal_fe,
+                              sd_8_fe, sd_9_fe, sd_10_fe, sd_11_9_fe,
+                              educ_padre_fe, educ_madre_fe,
+                              ep_14_4_2_fe, t_15_fe, l_25_fe,
+                              sexo, fechanacimiento, paisnacimiento, 
+                              dpto_ems, tipo_inst_proc, egreso_ems,
+                              r_aprobaciones, r_creditos, r_rendidas,
+                              r_escolaridad, r_reprobaciones,
+                              sin_activ, edad_pr_mzo, 
+                              rezago_ing_udelar, sol_beca, beca,
+                              r_porc_aprob,act_2019,act_2020, act_2021,
+                              act_2022, act_2023, egresado) %>% 
+  filter(egresado==0 & sin_activ==0) %>%
+  select(-c(egresado,sin_activ))
+
+persona_trf= persona %>% 
+  mutate(fechanacimiento=as.Date(fechanacimiento),
+                                sexo=as.factor(sexo),
+                                tipo_inst_proc=as.factor(tipo_inst_proc),
+                                dpto_nac=as.numeric(dpto_nac),
+                                dpto_ems=as.numeric(dpto_ems))  %>%
+  left_join(mapeos_dpto, by=c('dpto_nac'='Id')) %>%
+  rename(Dpto_Nac=Departamento) %>%
+  left_join(mapeos_dpto, by=c('dpto_ems'='Id')) %>%
+  rename(Dpto_EMS=Departamento) %>% 
+  select(-c(dpto_nac,dpto_ems)) %>% 
+  mutate(Region_EMS=ifelse(Dpto_EMS=="Montevideo","Montevideo","Interior"),
+         EsAbandono=as.factor(ifelse(act_2023==1,0,1)))  %>% 
+  select(-act_2023) 
+
+```
+
+```{r, echo=FALSE, include=FALSE}
+
+res_examen<- resultados %>% 
+  group_by(id) %>%
+  filter((aprobada==1) & (codigo_sistorigen==44) & (tipo_aprobacion=="E") & 
+           fecha_res<as.Date("2022-12-31"))  %>%
+  summarize(cant_mat_aprob_Exam=sum(aprobada))
+
+res_curso<- resultados %>% 
+  group_by(id) %>%
+  filter((aprobada==1) & (codigo_sistorigen==44) & (tipo_aprobacion=="O") & 
+           fecha_res<as.Date("2022-12-31"))  %>%
+  summarize(cant_mat_aprob_Curs=sum(aprobada))
+
+res_por_semestre<- resultados %>% filter(aprobada==1)%>%
+  mutate(cant_aprob_1S=(ifelse(month(fecha_res) %in% c(3,4,5,6,7,8) &
+                                 year(fecha_res)==2019,1,0)), 
+         cant_aprob_3S=(ifelse(month(fecha_res) %in% c(3,4,5,6,7,8) & 
+                                 year(fecha_res)==2020,1,0)),
+cant_aprob_5S=(ifelse(month(fecha_res) %in% c(3,4,5,6,7,8) &
+                        year(fecha_res)==2021,1,0)),
+cant_aprob_7S=(ifelse(month(fecha_res) %in% c(3,4,5,6,7,8) &
+                        year(fecha_res)==2022,1,0)),
+cant_aprob_2S=(ifelse(month(fecha_res) %in% c(1,2,9,10,11,12) &
+                        year(fecha_res)==2019,1,0)),
+cant_aprob_4S=(ifelse(month(fecha_res) %in% c(1,2,9,10,11,12) &
+                        year(fecha_res)==2020,1,0)),
+cant_aprob_6S=(ifelse(month(fecha_res) %in% c(1,2,9,10,11,12) &
+                        year(fecha_res)==2021,1,0)),
+cant_aprob_8S=(ifelse(month(fecha_res) %in% c(1,2,9,10,11,12) & 
+                        year(fecha_res)==2022,1,0))) %>%  
+  select(id,cant_aprob_1S,cant_aprob_2S,cant_aprob_3S,cant_aprob_4S,
+         cant_aprob_5S,cant_aprob_6S,cant_aprob_7S,cant_aprob_8S) %>% group_by(id) %>% 
+  summarise(cant_aprob_1S=sum(cant_aprob_1S),
+            cant_aprob_2S=sum(cant_aprob_2S),
+            cant_aprob_3S=sum(cant_aprob_3S),
+            cant_aprob_4S=sum(cant_aprob_4S),
+            cant_aprob_5S=sum(cant_aprob_5S),
+            cant_aprob_6S=sum(cant_aprob_6S),
+            cant_aprob_7S=sum(cant_aprob_7S),
+            cant_aprob_8S=sum(cant_aprob_8S)
+  ) 
+```
+
+```{r, echo=FALSE, include=FALSE}
+
+df<- persona_trf %>% left_join(res_examen,by="id") %>% left_join(res_curso,by="id") %>% 
+  mutate(cant_mat_aprob_Exam=ifelse(is.na(cant_mat_aprob_Exam),0,cant_mat_aprob_Exam),
+         cant_mat_aprob_Curs=ifelse(is.na(cant_mat_aprob_Curs),0,cant_mat_aprob_Curs)
+  ) %>% left_join(res_por_semestre,by="id") %>% 
+  mutate(
+    cant_aprob_1S=ifelse(is.na(cant_aprob_1S),0,cant_aprob_1S),
+    cant_aprob_2S=ifelse(is.na(cant_aprob_2S),0,cant_aprob_2S),
+    cant_aprob_3S=ifelse(is.na(cant_aprob_3S),0,cant_aprob_3S),
+    cant_aprob_4S=ifelse(is.na(cant_aprob_4S),0,cant_aprob_4S),
+    cant_aprob_5S=ifelse(is.na(cant_aprob_5S),0,cant_aprob_5S),
+    cant_aprob_6S=ifelse(is.na(cant_aprob_6S),0,cant_aprob_6S),
+    cant_aprob_7S=ifelse(is.na(cant_aprob_7S),0,cant_aprob_7S),
+    cant_aprob_8S=ifelse(is.na(cant_aprob_8S),0,cant_aprob_8S),
+    
+    rezago_ing_udelar_2=interval(egreso_ems, fecha_insc) %/% months(1)
+  ) %>%
+  mutate(paisnacimiento=as.factor(paisnacimiento),
+         cant_materias_aprobadas=cant_mat_aprob_Exam+cant_mat_aprob_Curs,
+         act_2019=as.factor(act_2019),
+         act_2020=as.factor(act_2020),
+         act_2021=as.factor(act_2021),
+         act_2022=as.factor(act_2022),
+         sd_4_fe=as.factor(sd_4_fe),
+         insc_1er_sem=as.factor(insc_1er_sem),
+         insc_2do_sem=as.factor(insc_2do_sem),
+         sol_beca=as.factor(sol_beca),
+         beca=as.factor(beca),
+         Dpto_Nac=as.factor(Dpto_Nac),
+         Dpto_EMS=as.factor(Dpto_EMS),
+         desc_tipo_inst_proc=
+           as.factor(ifelse(tipo_inst_proc==2,"Secundario Público",
+            ifelse(tipo_inst_proc==1,"Secundario Privado",
+                  ifelse(tipo_inst_proc==3,"Técnico Público (UTU)",
+                    ifelse(tipo_inst_proc==4,"Extranjero",NA))))),
+         
+         estado_conyugal=
+           as.factor(ifelse(sd_8_fe==1,"Soltero/a",
+             ifelse(sd_8_fe==2,"Casado/a",
+                 ifelse(sd_8_fe==3,"Unión Libre",
+                     ifelse(sd_8_fe==4,"Divorciado/a",
+                       ifelse(sd_8_fe==5,"Viudo/a",NA)))))),
+         quintil_edad = as.factor(ntile(edad_pr_mzo, 5)) 
+         
+  ) %>% 
+  select(-c(fechanacimiento,fecha_insc,egreso_ems,
+            rezago_ing_udelar,tipo_inst_proc,sd_8_fe,ep_14_4_2_fe))
+
+```
+
+Con el conjunto de datos en `df` comenzá a trabajar en el proyecto final. La idea es que trabajen las primeras tres horas con los datos haciendo el análisis exploratorio, modelado inicial y resumen de los principales hallazgos. En la última hora presentarán los resultados en 10 minutos de lo que tienen. Todo lo trabajado en la Hackathon debe quedar actualizado en su repositorio de GitHub que debe estar bien organizado y debemos de poder reproducir los resultados. No suban los datos al respositorio copien los datos localmente y suban todo el resto.
+
+¿Qué esperamos que hagan en el proyecto final que arranca el viernes? :
+
+- Análisis exploratorio de datos. Proceso iterativo donde se hacen preguntas y las responden con distintos resúmenes de los datos, preferentemente visualizaciones apropiadas. Visualizaciones para ver variación y covariación entre variables. Univariadas, bivariadas, multivariadas (usar `ggplot2`). Es recomendable hacer la exploración con el training.
+
+- Dentro de la exploración incluir exploración de faltantes en caso que el conjunto de datos los tenga (usar `naniar`).
+
+- Construir variables relevantes en caso que sea posible
+
+- Ajustar distintos modelos con `tidymodels` tuneando los parametros y justificando la seleccion de los modelos y las métricas utilizadas para el problema
+
+- Seleccionar el mejor modelo justificando la elección
+
+- Interpretar los resultados con PDP, ALE, ICE teniendo en cuenta posibles problemas y ventajas de estos métodos
+
+- Comentarios finales con los hallazgos más relevantes y comentarios para trabajo futuro o posibles mejoras
+
+- Incluir referencias bibliográficas, los paquetes más relevantes que utilizaron lo deben citar en el texto, el archivo que nos gustaría que entreguen es un qmd con el reporte que sea reproducible y que contenga el codígo para reproducir los resulados.
+
+## Todas las Librerías Posibles
+
+```{r, echo = TRUE}
+##Carga de bibliotecas
+library(tidyverse)
+library(tidymodels)
+library(ISLR2)
+library(broom)
+library(dotwhisker)
+library(patchwork)
+library(GGally)
+library(discrim)
+library(kknn)
+```
+
+```{r, echo = TRUE}
+library(schrute)
+library(glmnet)
+library(ggrepel)
+library(boot)
+library(bootstrap)
+library(rpart)
+library(rpart.plot)
+library(randomForest)
+library(ranger)
+library(partykit)
+library(ppforest2)
+library(classbound)
+library(naniar)
+library(dplyr)
+library(tidyr)
+library(knitr)
+library(kableExtra)
+```
+
+# Analisis exploratorio de los datos
+
+```{r}
+# Extraemos id
+
+df <- df |> 
+  select(-id)
+```
+
+
+
+**División en datos de entrenamiento y de testeo:**
+
+```{r}
+set.seed(123)
+
+df_split <- initial_split(df, prop = 0.8, strata = EsAbandono)
+df_train <- training(df_split)
+df_test <- testing(df_split)
+
+df_split
+```
+
+```{r}
+glimpse(df_train)
+```
+
+La variable de interés a predecir es `EsAbandono`, un indicador de si el estudiante abandonó o no.
+
+## Datos faltantes
+
+```{r}
+vis_miss(df_train)
+```
+
+Hay algunos datos faltantes que parecen sistematicos, datos de una misma fila en distintas ocasiones para las mismas varibles, además podemos notar que la variable que parece contener mayor cantidad de datos faltantes es `r_creditos`, los NA en esta variable no siguen un mismo patrón que otras variables.
+
+```{r}
+miss_var_summary(df_train)
+```
+
+- La variable con mayor cantidad de faltantes es `r_creditos`, con 128 NA en sus filas, esto es el 17.5% de datos faltantes del total, seguida por `Dpto_Nac` que contiene 36 datos faltantes, el 4.92% de NA.
+- Todas las variables que comienzan por `sd` tienen 20 NA, y todas las que comienzan con `r_` contienen 12 datos faltantes, esto junto con el grafico anterior indica un comportamiento sistemático respecto a los NA en tales variables.
+
+```{r}
+gg_miss_upset(df_train)
+```
+
+Respecto a las relaciones de datos faltantes entre variables vemos que para `r_creditos`, sus datos faltantes coinciden con 10 de `educ_padre_fe` y `educ_madre_fe` que sus datos faltantes parecen ser de las mismas observaciónes, también coincide en 3 NA con `rezago_ing_udelar_2` y otras coincidencias con menores cantidades, mientras que hay 110 NA de `r_creditos` no son datos faltantes en otras columnas.
+
+## Variables a factor
+
+Veamos si algunas de las variables numéricas se comportan como factores:
+
+```{r}
+df_train |>
+  select(where(is.numeric)) |>
+  summarise(across(everything(), ~ n_distinct(., na.rm = TRUE))) |>
+  pivot_longer(
+    cols = everything(),
+    names_to = "Variable",
+    values_to = "Cantidad de valores distintos"
+  ) |>
+  knitr::kable(
+    caption = "Cantidad de valores distintos por variable numérica",
+    col.names = c("Variable", "Cantidad de valores distintos"),
+    align = c("l", "c"),
+    format = "html"
+  ) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed"),
+    full_width = FALSE,
+    position = "center",
+    font_size = 13
+  )
+```
+
+Vamos a convertir las siguientes variables a categoricas: `ascendencia_principal_fe` `sd_4_fe` `sd_9_fe` `educ_padre_fe` `educ_madre_fe` `t_15_fe` `l_25_fe`
+
+```{r}
+df <- df |>
+   mutate(across(c(ascendencia_principal_fe, sd_4_fe, sd_9_fe, educ_padre_fe,
+         educ_madre_fe, t_15_fe, l_25_fe), as.factor))
+```
+
+```{r}
+# actualizo datos de entrenamiento y de testeo
+set.seed(123)
+
+df_split <- initial_split(df, prop = 0.8, strata = EsAbandono)
+df_train <- training(df_split)
+df_test <- testing(df_split)
+```
+
+# Exploración de variables
+
+## Selección variables
+
+Existen variables que pueden aportar la misma información, por ejemplo:
+
+`r_aprobaciones` y `r_porc_aprob`, una es la cantidad de aprobaciones y la otra la porporcion de materias aprobadas.
+
+`Dpto_EMS` y `Region_EMS`, una es el departamento donde curso la eduacion media superior y la otra se define a partir de esta, y determina si curso educacion media superior en montevideo o en el interior.
+
+```{r}
+library(corrplot)
+numericas <- df_train |>
+   select(where(is.numeric))
+
+matriz_cor <- cor(numericas, use = "complete.obs")
+
+corrplot(matriz_cor)
+```
+Hay variables altamente correlacionados, podríamos mantener una de cada par con cor alto en valor absoluto, guiandonos de la información que porporciona la variable según el diccionario proporcionado.
+  - Nos quedamos con `creditos_obtenidos` y sustraemos `r_creditos`, `r_aprobaiones`, `cant_mat_aprob_Exam`, `cant_mat_aprob_Curs` y `cant_materias_aprobadas`, ya que estas están altamente relacionadas con la primera y según el diccionario aportan la misma información sobre el estudiante.
+  
+  - Por otro lado, quitamos `r_porc_aprob` dado que está altamente correlacionada con `r_escolaridad` y también está relacionada inversamente con `r_reprobaciones`.
+
+```{r}
+df_limpios <- df |> 
+  select(-c(r_creditos, r_aprobaciones, cant_mat_aprob_Exam, cant_mat_aprob_Curs, cant_materias_aprobadas, r_porc_aprob))
+```
+
+Ahora veamos la asociación entre variables categóricas:
+
+```{r}
+df_cat <- df_limpios |>
+  select(where(~ is.factor(.) | is.character(.)), -EsAbandono) |>
+  mutate(across(everything(), as.factor))
+```
+
+```{r}
+library(DescTools)
+
+matriz_cramer <- matrix(
+  NA,
+  nrow = ncol(df_cat),
+  ncol = ncol(df_cat),
+  dimnames = list(names(df_cat), names(df_cat))
+)
+
+for (i in seq_along(df_cat)) {
+  for (j in seq_along(df_cat)) {
+
+    tabla <- table(df_cat[[i]], df_cat[[j]])
+
+    matriz_cramer[i, j] <- CramerV(tabla)
+  }
+}
+```
+
+```{r}
+library(ggplot2)
+library(reshape2)
+library(dplyr)
+
+matriz_larga <- melt(matriz_cramer)
+
+# Conservar solamente el triángulo inferior
+matriz_larga <- matriz_larga |>
+  filter(as.numeric(Var1) >= as.numeric(Var2))
+
+ggplot(matriz_larga, aes(Var1, Var2, fill = value)) +
+  geom_tile(color = "white") +
+  scale_fill_viridis_c(
+    option = "plasma",
+    limits = c(0, 1),
+    name = "V de Cramér"
+  ) +
+  labs(
+    title = "Matriz de asociación entre variables categóricas",
+    x = NULL,
+    y = NULL
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(
+      angle = 45, hjust = 1, size = 9
+    ),
+    axis.text.y = element_text(size = 9),
+    panel.grid = element_blank()
+  ) +
+  coord_fixed()
+```
+Tras un análisis exploratorio de asociación entre variables categóricas, decidimos elimininar de la base de datos las siguientes variables:
+  - `Region_EMS` debido a que es una variable construída a partir de `Dpto_EMS` y lo que sugiere es que no aporta información nueva, mantenemos `Dpto_EMS`.
+  - `Dpto_Nac` también parece estar asociada con `Dpto_EMS` y como lo que nos interesa es si el estudiante tuvo que trasladarse para comenzar sus estudios terciarios preferimos mantener `Dpto_EMS`.
+  
+```{r}
+df_limpios <- df_limpios |> 
+  select(- c(Region_EMS, Dpto_Nac))
+```
+
+
+```{r}
+# Definimos nuevamente el conjunto de train y test
+set.seed(123)
+
+df_split <- initial_split(df_limpios, prop = 0.8, strata = EsAbandono)
+df_train <- training(df_split)
+df_test <- testing(df_split)
+```
+
+## Variables explicativas frente a `EsAbandono`
+
+En esta sección exploramos cómo se distribuyen las variables explicativas según la condición de abandono. Para mantener la evaluación separada de los datos utilizados para ajustar los modelos, trabajamos con el conjunto de entrenamiento (`df_train`).
+
+La variable `EsAbandono` identifica si el estudiante abandonó (`1`) o no (`0`). En los gráficos buscamos diferencias en las distribuciones y proporciones entre ambos grupos. 
+
+### Variables numéricas
+
+Para las variables numéricas utilizamos diagramas de caja, a los que agregamos puntos con transparencia para mostrar la distribución de las observaciones sin que se superpongan excesivamente.
+
+Primero consideramos variables vinculadas a características demográficas y del entorno del estudiante.
+
+```{r}
+#| fig-width: 10
+#| fig-height: 4.5
+
+f1 <- df_train |>
+  ggplot(aes(x = EsAbandono, y = sd_10_fe, fill = EsAbandono)) +
+  geom_boxplot(alpha = 0.7, outlier.shape = NA) +
+  geom_jitter(width = 0.12, alpha = 0.12, size = 1) +
+  labs(x = "Abandono", y = "Personas que viven con el estudiante") +
+  guides(fill = "none")
+
+f2 <- df_train |>
+  ggplot(aes(x = EsAbandono, y = sd_11_9_fe, fill = EsAbandono)) +
+  geom_boxplot(alpha = 0.7, outlier.shape = NA) +
+  geom_jitter(width = 0.12, alpha = 0.12, size = 1) +
+  labs(x = "Abandono", y = "Otros estudiantes en el hogar") +
+  guides(fill = "none")
+
+f3 <- df_train |>
+  ggplot(aes(x = EsAbandono, y = edad_pr_mzo, fill = EsAbandono)) +
+  geom_boxplot(alpha = 0.7, outlier.shape = NA) +
+  geom_jitter(width = 0.12, alpha = 0.12, size = 1) +
+  labs(x = "Abandono", y = "Edad al momento de la inscripción") +
+  guides(fill = "none")
+
+(f1 + f2 + f3) +
+  plot_annotation(title = "Características demográficas según condición de abandono") &
+  theme_minimal(base_size = 11) &
+  theme(
+    plot.title = element_text(face = "bold"),
+    axis.title = element_text(face = "bold"),
+    panel.grid.minor = element_blank()
+  )
+```
+
+La cantidad de personas que viven con el estudiante y la cantidad de otros estudiantes en el hogar presentan distribuciones similares para ambos grupos. En cuanto a la edad al momento de la inscripción, se observa una mediana ligeramente superior y una mayor dispersión entre los estudiantes que abandonan.
+
+A continuación observamos variables relacionadas con la trayectoria académica del estudiante.
+
+```{r}
+#| fig-width: 10
+#| fig-height: 7
+
+f4 <- df_train |>
+  ggplot(aes(x = EsAbandono, y = creditos_obtenidos, fill = EsAbandono)) +
+  geom_boxplot(alpha = 0.7, outlier.shape = NA) +
+  geom_jitter(width = 0.12, alpha = 0.10, size = 1) +
+  labs(x = "Abandono", y = "Créditos obtenidos") +
+  guides(fill = "none")
+
+f5 <- df_train |>
+  ggplot(aes(x = EsAbandono, y = r_rendidas, fill = EsAbandono)) +
+  geom_boxplot(alpha = 0.7, outlier.shape = NA) +
+  geom_jitter(width = 0.12, alpha = 0.10, size = 1) +
+  labs(x = "Abandono", y = "Materias rendidas") +
+  guides(fill = "none")
+
+f6 <- df_train |>
+  ggplot(aes(x = EsAbandono, y = r_escolaridad, fill = EsAbandono)) +
+  geom_boxplot(alpha = 0.7, outlier.shape = NA) +
+  geom_jitter(width = 0.12, alpha = 0.10, size = 1) +
+  labs(x = "Abandono", y = "Promedio de escolaridad") +
+  guides(fill = "none")
+
+f7 <- df_train |>
+  ggplot(aes(x = EsAbandono, y = r_reprobaciones, fill = EsAbandono)) +
+  geom_boxplot(alpha = 0.7, outlier.shape = NA) +
+  geom_jitter(width = 0.12, alpha = 0.10, size = 1) +
+  labs(x = "Abandono", y = "Materias reprobadas") +
+  guides(fill = "none")
+
+(f4 + f5) / (f6 + f7) +
+  plot_annotation(title = "Trayectoria académica según condición de abandono") &
+  theme_minimal(base_size = 11) &
+  theme(
+    plot.title = element_text(face = "bold"),
+    axis.title = element_text(face = "bold"),
+    panel.grid.minor = element_blank()
+  )
+```
+
+En las cuatro variables se observan valores centrales superiores para los estudiantes que no abandonan. Las diferencias son más marcadas en los créditos obtenidos y en la cantidad de materias rendidas. También se observa un mayor promedio de escolaridad y una mayor cantidad de materias aprobadas entre quienes no abandonan.
+
+> **Importante:** estas variables describen la trayectoria hasta el período previo a 2023, mientras que `EsAbandono` se construyó a partir de la actividad durante 2023. Esta separación temporal es relevante para evitar utilizar información posterior o simultánea a la definición de la respuesta.
+
+### Variables categóricas
+
+Para las variables categóricas no corresponde utilizar diagramas de caja: sus categorías no representan una escala numérica continua. En su lugar, comparamos la proporción de estudiantes que abandonan y no abandonan dentro de cada categoría.
+
+En cada barra, la altura total representa el 100% de los estudiantes de esa categoría. Los colores muestran qué proporción corresponde a cada nivel de `EsAbandono`. Esto permite comparar la composición de las categorías incluso cuando tienen cantidades de observaciones diferentes.
+Definimos una función `grafico_categorica` para construir estos gráficos. El orden de las categorías se establece según la proporción de abandono, para facilitar la comparación visual.
+
+```{r}
+#| fig-width: 8
+#| fig-height: 4.5
+
+grafico_categorica <- function(datos, variable) {
+
+  datos_graf <- datos |>
+    filter(
+      !is.na(.data[[variable]]),
+      !is.na(EsAbandono)
+    ) |>
+    count(categoria = as.character(.data[[variable]]), EsAbandono) |>
+    group_by(categoria) |>
+    mutate(
+      proporcion = n / sum(n),
+      tasa_abandono = sum(n[as.character(EsAbandono) == "1"]) / sum(n)
+    ) |>
+    ungroup()
+
+  orden_categorias <- datos_graf |>
+    distinct(categoria, tasa_abandono) |>
+    arrange(tasa_abandono) |>
+    pull(categoria)
+
+  datos_graf |>
+    mutate(categoria = factor(categoria, levels = orden_categorias)) |>
+    ggplot(aes(x = categoria, y = proporcion, fill = EsAbandono)) +
+    geom_col(width = 0.75, color = "white") +
+    scale_y_continuous(
+      labels = scales::percent_format(),
+      limits = c(0, 1),
+      expand = expansion(mult = c(0, 0.02))
+    ) +
+    scale_fill_brewer(
+      palette = "Set2",
+      name = "EsAbandono",
+      labels = c("0" = "No", "1" = "Sí")
+    ) +
+    labs(
+      title = variable,
+      x = NULL,
+      y = "Proporción"
+    ) +
+    theme_minimal(base_size = 10) +
+    theme(
+      plot.title = element_text(face = "bold", size = 11),
+      axis.text.x = element_text(angle = 35, hjust = 1),
+      panel.grid.minor = element_blank(),
+      legend.position = "bottom"
+    )
+}
+```
+
+Aplicamos la función a las variables categóricas explicativas que veníamos explorando.
+
+```{r}
+#| fig-width: 11
+#| fig-height: 9
+
+vars_cat_explorar <- c(
+  "sd_4_fe",
+  "ascendencia_principal_fe",
+  "sd_9_fe",
+  "educ_madre_fe",
+  "educ_padre_fe",
+  "t_15_fe",
+  "l_25_fe",
+  "sexo",
+  "paisnacimiento",
+  "sol_beca",
+  "beca",
+  "Dpto_EMS",
+  "desc_tipo_inst_proc",
+  "estado_conyugal",
+  "quintil_edad"
+)
+
+graficos_cat <- lapply(
+  vars_cat_explorar,
+  \(variable) grafico_categorica(df_train, variable)
+)
+
+wrap_plots(graficos_cat, ncol = 3) +
+  plot_annotation(
+    title = "Proporción de abandono según variables categóricas"
+  )
+```
+
+En general, se observan diferencias en la proporción de abandono entre las categorías de algunas variables. Entre ellas, se destacan el departamento donde se egresó de educación media, el país de nacimiento y el tipo de institución de procedencia. También se observa una mayor proporción de abandono en las categorías de mayor quintil de edad y entre los estudiantes casados o divorciados. Por otra parte, variables como sexo, ascendencia, solicitud de beca y l_25_fe presentan proporciones más similares entre sus categorías.
+
+Sin embargo, en algunas variables aparecen categorías en las que todos los estudiantes abandonan o ninguno lo hace. Esto se observa particularmente en país de nacimiento (paisnacimiento), educación de la madre (educ_madre_fe), departamento de egreso de educación media (Dpto_EMS) y sd_9_fe. Estas situaciones podrían estar relacionadas con la cantidad de observaciones que contiene cada categoría, por lo que es necesario profundizar su análisis antes de tomar decisiones sobre su inclusión en los modelos.
+
+**Exploración de categorías con pocos casos**
+
+Las proporciones calculadas pueden resultar engañosas cuando algunas categorías contienen muy pocas observaciones. Por ejemplo, que el 100% de los estudiantes nacidos en Brasil o Paraguay hayan abandonado no implica necesariamente que exista una relación marcada entre el país de nacimiento y el abandono, ya que podría tratarse de un número reducido de estudiantes.
+
+Por este motivo, antes de decidir qué variables conservar, analizaremos la cantidad de observaciones de cada categoría y su distribución según la condición de abandono. Esto permitirá identificar categorías con pocos casos y evaluar si corresponde agruparlas, excluir alguna variable del conjunto de predictoras o mantenerlas.
+
+```{r}
+#| include: false
+
+tabla_frecuencias <- function(variable) {
+
+  df_train |>
+    mutate(Categoria = as.character(.data[[variable]])) |>
+    filter(!is.na(Categoria), !is.na(EsAbandono)) |>
+    group_by(Categoria) |>
+    summarise(
+      `No abandona` = sum(EsAbandono == "0"),
+      Abandona = sum(EsAbandono == "1"),
+      Total = n(),
+      .groups = "drop"
+    ) |>
+    mutate(
+      `Abandono (%)` = round(100 * Abandona / Total, 1)
+    ) |>
+    arrange(desc(`Abandono (%)`))
+}
+```
+
+```{r}
+#| echo: false
+
+knitr::kable(
+  tabla_frecuencias("paisnacimiento"),
+  caption = "Frecuencias según país de nacimiento"
+)
+```
+
+
+```{r}
+#| echo: false
+
+knitr::kable(
+  tabla_frecuencias("educ_madre_fe"),
+  caption = "Frecuencias según educación de la madre"
+)
+```
+
+```{r}
+#| echo: false
+
+knitr::kable(
+  tabla_frecuencias("Dpto_EMS"),
+  caption = "Frecuencias según departamento de egreso"
+)
+```
+
+```{r}
+#| echo: false
+
+knitr::kable(
+  tabla_frecuencias("sd_9_fe"),
+  caption = "Frecuencias según sd_9_fe"
+)
+```
+
+Apartir de las tablas de frecuencias, evaluamos las categorías con proporciones extremas de abandono para determinar si estas podían estar asociadas a una cantidad reducida de observaciones.
+
+En cuanto al país de nacimiento (`paisnacimiento`), Brasil, Paraguay y Colombia cuentan con una sola observación cada uno, mientras que Estados Unidos tiene dos. Debido a estas frecuencias reducidas, sus proporciones no resultan representativas. Consideramos conservar la variable, evaluando agrupar estas categorías poco frecuentes.
+
+Respecto a la educación de la madre (`educ_madre_fe`), los niveles 10 y 1 cuentan con apenas dos y tres observaciones, respectivamente. Sin embargo, dado que es una variable ordinal, decidimos mantenerla sin modificaciones.
+
+Para el departamento de egreso (`Dpto_EMS`), conservaremos las 19 categorías, ya que cualquiera de ellas puede representar la procedencia de un estudiante. Se destaca Montevideo por concentrar la mayor cantidad de observaciones.
+
+Finalmente, `sd_9_fe`, que representa la cantidad de hijos, también se mantendrá. Si bien la categoría de tres hijos presenta únicamente dos observaciones, la variable puede aportar información relevante para la clasificación.
+
+**Agrupar categorías de país de nacimiento**
+Vamos a generar solo dos categorías para la variable `paisnacimiento`, Uruguay y Extranjero.
+
+```{r}
+#| include: false
+df_limpios <- df_limpios |>
+  mutate(
+    paisnacimiento = if_else(
+      paisnacimiento == "UY",
+      "Uruguay",
+      "Extranjero"
+    ),
+    paisnacimiento = factor(paisnacimiento)
+  )
+```
+
+```{r}
+#| include: false
+
+set.seed(123)  
+
+datos_split <- initial_split(df_limpios, prop = 0.8, strata = EsAbandono)
+
+df_train <- training(datos_split)
+df_test <- testing(datos_split)
+```
+
+```{r}
+#| echo: false
+
+knitr::kable(
+  tabla_frecuencias("paisnacimiento"),
+  caption = "Frecuencias según país de nacimiento"
+)
+```
+La recodificación de paisnacimiento permitió agrupar las categorías poco frecuentes en una única categoría de extranjeros. Se observa que este grupo presenta una proporción de abandono del 63,4%, superior a la registrada entre los estudiantes nacidos en Uruguay (39,7%). Esta diferencia sugiere que el país de nacimiento podría aportar información relevante para la clasificación.
+
+# Problema de clasificación
+
+El objetivo es predecir si un estudiante abandona sus estudios (`EsAbandono`) a partir de las variables explicativas disponibles. Ajustamos tres clasificadores: análisis discriminante lineal (LDA), regresión logística y *K* vecinos más cercanos (KNN). Los modelos se entrenan con `df_train` y se evalúan con `df_test`, reservado para estimar su capacidad predictiva sobre observaciones no utilizadas en el ajuste.
+
+## Preparación de los datos y receta
+
+Definimos una receta común que imputa valores faltantes mediante KNN, transforma las variables categóricas en indicadores (*dummies*), elimina predictores sin variabilidad y estandariza las variables numéricas. Las transformaciones se estiman al ajustar cada modelo con los datos de entrenamiento.
+
+**Control del evento de interés.** La sensibilidad y el AUC deben considerar como evento positivo el abandono (`EsAbandono = "1"`). `yardstick` toma por defecto el primer nivel del factor, por lo que lo establecemos explícitamente antes de ajustar los modelos.
+
+```{r}
+#| include: false
+levels(df_train$EsAbandono)
+
+df_train <- df_train |>
+  mutate(EsAbandono = forcats::fct_relevel(EsAbandono, "1"))
+
+df_test <- df_test |>
+  mutate(EsAbandono = forcats::fct_relevel(EsAbandono, "1"))
+```
+
+```{r}
+receta_clasificacion <- recipe(
+  EsAbandono ~ .,
+  data = df_train
+) |>
+  step_impute_knn(all_predictors(), neighbors = 5) |>
+  step_dummy(all_nominal_predictors()) |>
+  step_zv(all_predictors()) |>
+  step_normalize(all_numeric_predictors())
+```
+
+La receta queda definida, pero todavía no se realizan las transformaciones. Estas se aplican al ajustar cada *workflow*.
+
+## Análisis discriminante lineal (LDA)
+
+Utilizamos el motor `MASS` y combinamos el modelo con la receta mediante un *workflow*.
+
+```{r}
+modelo_lda <- discrim_linear(
+  mode = "classification"
+) |>
+  set_engine("MASS")
+
+workflow_lda <- workflow() |>
+  add_recipe(receta_clasificacion) |>
+  add_model(modelo_lda)
+
+modelo_lda <- workflow_lda |>
+  fit(df_train)
+```
+
+## Regresión logística
+
+Utilizamos el motor `glm` y la misma receta aplicada en LDA para mantener la preparación de los datos.
+
+```{r}
+modelo_logistico <- logistic_reg() |>
+  set_engine("glm")
+
+workflow_logistico <- workflow() |>
+  add_recipe(receta_clasificacion) |>
+  add_model(modelo_logistico)
+
+modelo_logistico <- workflow_logistico |>
+  fit(df_train)
+```
+
+## K vecinos más cercanos (KNN)
+
+KNN clasifica cada observación según la clase más frecuente entre sus vecinos más cercanos. Su desempeño depende de la cantidad de vecinos, por lo que seleccionamos este parámetro mediante validación cruzada.
+
+```{r}
+modelo_knn <- nearest_neighbor(
+  neighbors = tune()
+) |>
+  set_engine("kknn") |>
+  set_mode("classification")
+
+workflow_knn <- workflow() |>
+  add_recipe(receta_clasificacion) |>
+  add_model(modelo_knn)
+```
+
+### Selección de la cantidad de vecinos mediante validación cruzada.
+
+Dividimos el conjunto de entrenamiento en 5 particiones para realizar validación cruzada y construimos una grilla con diez valores posibles de `neighbors`, entre 1 y 30.
+
+```{r}
+set.seed(123)
+df_cv <- vfold_cv(data = df_train, v = 5, strata = EsAbandono)
+
+knn_grid <- grid_regular(
+  neighbors(range = c(1, 30)),
+  levels = 10
+)
+```
+
+Evaluamos las configuraciones mediante validación cruzada, utilizando *accuracy* como criterio de selección.
+
+```{r}
+knn_tune <- tune_grid(
+  workflow_knn,
+  resamples = df_cv,
+  grid = knn_grid
+)
+```
+
+```{r}
+#| echo: false
+autoplot(knn_tune) +
+  labs(
+    title = "Desempeño de KNN según la cantidad de vecinos",
+    x = "Cantidad de vecinos",
+    y = "Accuracy"
+  )
+```
+El gráfico muestra que el desempeño del modelo `KNN` mejora al aumentar la cantidad de vecinos. El *accuracy* y el `AUC` presentan una tendencia creciente, mientras que el *Brier Score* disminuye, lo que también indica una mejora. A partir de aproximadamente 20 vecinos, las mejoras son menores. Como la selección se realizó maximizando el *accuracy*, se elige la cantidad de vecinos que alcanza el mayor valor de esta métrica dentro de la grilla evaluada.
+
+Seleccionamos la cantidad de vecinos que maximiza el *accuracy* promedio:
+
+```{r}
+best_k <- knn_tune |>
+  select_best(metric = "accuracy")
+
+best_k
+```
+A partir de la validación cruzada se seleccionaron 30 vecinos, cantidad que obtuvo el mayor accuracy entre las configuraciones evaluadas. Se observa que el desempeño mejora al aumentar la cantidad de vecinos, aunque las mejoras son cada vez menores.
+
+Con el valor seleccionado finalizamos el *workflow* y ajustamos KNN sobre todo el conjunto de entrenamiento.
+
+```{r}
+set.seed(123)
+
+knn_final <- finalize_workflow(workflow_knn, best_k)
+
+knn_model <- knn_final |>
+  fit(df_train)
+```
+
+## Evaluación y comparación de los modelos
+
+Comparamos los tres modelos sobre `df_test` mediante *accuracy*, sensibilidad y especificidad. El *accuracy* mide la proporción total de predicciones correctas; la sensibilidad, la proporción de estudiantes que abandonaron y fueron identificados correctamente; y la especificidad, la proporción de quienes no abandonaron y fueron clasificados correctamente.
+
+Dado que interesa detectar el abandono, la sensibilidad es especialmente relevante. Por eso, no seleccionaremos un modelo únicamente a partir del *accuracy*.
+
+```{r}
+auto_metrics <- metric_set(accuracy, sens, spec)
+
+models <- list(
+  "Regresión logística" = modelo_logistico,
+  "LDA" = modelo_lda,
+  "KNN" = knn_model
+)
+
+results <- lapply(models, function(model) {
+  model |>
+    augment(new_data = df_test) |>
+    auto_metrics(
+      truth = EsAbandono,
+      estimate = .pred_class,
+      event_level = "first"
+    )
+})
+
+results <- list_rbind(results, names_to = "Modelo")
+
+tabla_metricas <- results |>
+  select(-.estimator) |>
+  pivot_wider(names_from = .metric, values_from = .estimate)
+
+knitr::kable(
+  tabla_metricas,
+  digits = 3,
+  caption = "Desempeño de los modelos en el conjunto de prueba"
+)
+```
+El modelo `KNN` obtiene la mayor *accuracy* (0,820) y la mayor especificidad (0,870), mientras que la regresión logística y `KNN` presentan la misma sensibilidad (0,747). Por su parte, `LDA` alcanza una *accuracy* de 0,809, una sensibilidad de 0,733 y una especificidad de 0,861.
+
+Estos resultados indican que `KNN` presenta el mejor desempeño observado entre los tres modelos según las métricas consideradas, igualando a la regresión logística en su capacidad para identificar estudiantes que abandonan, pero clasificando mejor a quienes no abandonan.
+
+### Área bajo la curva ROC (AUC)
+
+Calculamos también el AUC, que evalúa la capacidad de los modelos para distinguir entre estudiantes que abandonan y quienes no lo hacen considerando distintos umbrales de clasificación. Esta medida complementa las métricas anteriores.
+
+```{r}
+aucs <- lapply(models, function(model) {
+  model |>
+    augment(new_data = df_test) |>
+    roc_auc(
+      truth = EsAbandono,
+      .pred_1,
+      event_level = "first"
+    )
+})
+
+tabla_auc <- list_rbind(aucs, names_to = "Modelo")
+
+knitr::kable(
+  tabla_auc |>
+    select(-.estimator),
+  digits = 3,
+  caption = "AUC de los modelos en el conjunto de prueba"
+)
+```
+El modelo `KNN` presenta el mayor *AUC* (0,882), seguido por `LDA` (0,870) y la regresión logística (0,867). Esto indica que KNN presenta la mayor capacidad de discriminación observada entre los estudiantes que abandonan y aquellos que no lo hacen, considerando distintos umbrales de clasificación.
+
+Estos resultados refuerzan el buen desempeño de KNN observado en las métricas anteriores. Sin embargo, las diferencias entre los valores de AUC son pequeñas, por lo que no resulta conveniente establecer una superioridad concluyente entre los modelos únicamente a partir de esta métrica.
+
+### Matrices de confusión
+
+Por último, presentamos las matrices de confusión para observar la cantidad de estudiantes correctamente clasificados y los errores cometidos por cada modelo. En particular, interesa identificar los falsos negativos: estudiantes que abandonaron, pero fueron clasificados como no abandono.
+
+```{r}
+#| echo: false
+a1 <- modelo_logistico |>
+  augment(new_data = df_test) |>
+  conf_mat(truth = EsAbandono, estimate = .pred_class) |>
+  autoplot(type = "heatmap") +
+  labs(title = "Regresión logística")
+
+a2 <- knn_model |>
+  augment(new_data = df_test) |>
+  conf_mat(truth = EsAbandono, estimate = .pred_class) |>
+  autoplot(type = "heatmap") +
+  labs(title = "KNN")
+
+a3 <- modelo_lda |>
+  augment(new_data = df_test) |>
+  conf_mat(truth = EsAbandono, estimate = .pred_class) |>
+  autoplot(type = "heatmap") +
+  labs(title = "LDA")
+
+a1 + a2 + a3
+```
+Las matrices de confusión permiten observar con mayor detalle los errores de clasificación de cada modelo. Tanto la regresión logística como `KNN` identifican correctamente a 56 de los 75 estudiantes que abandonan, mientras que `LDA` identifica a 55.
+
+Por otro lado, `KNN` clasifica correctamente a 94 de los 108 estudiantes que no abandonan, seguido de `LDA` (93) y la regresión logística (90).
+
+En conjunto, KNN presenta el mejor desempeño observado entre los tres modelos, aunque las diferencias en la cantidad de estudiantes correctamente clasificados son pequeñas.
+
+# Árboles de Clasificación
+
+En esta sección se utilizan árboles de clasificación para estudiar la relación entre las características de los estudiantes y la variable respuesta `EsAbandono`. El objetivo es identificar reglas de clasificación que permitan distinguir a los estudiantes que abandonan de aquellos que continúan.
+
+A diferencia de otros modelos utilizados anteriormente, los árboles representan las decisiones mediante una secuencia de particiones de los datos. En cada nodo se selecciona una variable y un punto de corte que permiten separar las observaciones en grupos progresivamente más homogéneos respecto de la clase.
+
+Se comienza ajustando un árbol de clasificación sin especificar restricciones adicionales. Luego se construye un árbol maximal y se estudia su poda mediante el criterio de complejidad, con el propósito de obtener una estructura más sencilla.
+
+## Ajuste mediante `tidymodels`
+
+A continuación ajustamos un árbol de clasificación mediante la interfaz de `tidymodels`, utilizando todos los predictores disponibles para explicar `EsAbandono`. Se utiliza el motor `rpart` y el modo de clasificación.
+
+```{r}
+set.seed(123)
+
+#Especificaciones
+arbol_spec <- decision_tree() |>
+    set_engine("rpart") |>
+    set_mode("classification")
+
+arbol_fit <- arbol_spec |>
+    fit(EsAbandono ~ ., data = df_train )
+
+arbol_fit |>
+    extract_fit_engine() |>
+    rpart.plot(roundint = FALSE)
+```
+
+El árbol inicial utiliza distintas características académicas y sociodemográficas para clasificar a los estudiantes según su condición de abandono. La primera partición se realiza a partir de `est_2022`, separando dos grupos con comportamientos diferentes respecto de la variable respuesta.
+
+Se observa que la rama izquierda concentra una mayor proporción de estudiantes que abandonan, mientras que la rama derecha reúne principalmente estudiantes que no abandonan. En esta última las sucesivas divisiones consideran variables vinculadas con la aprobación de asignaturas, el departamento de procedencia, la escolaridad de la madre y los créditos obtenidos.
+
+En conjunto el árbol permite visualizar cómo se combinan distintas características para generar reglas de clasificación, aunque su estructura todavía puede simplificarse mediante el procedimiento de poda.
+
+## Árbol maximal
+
+El tamaño de un árbol influye en su capacidad para adaptarse a los datos. Un árbol con demasiadas particiones puede ajustarse en exceso a las observaciones utilizadas para entrenarlo, capturando particularidades que no necesariamente se mantienen en nuevos datos.
+Para obsservar eston se ajusta un árbol maximal, estableciendo una complejidad de costo igual a cero, un tamaño mínimo de nodo de dos observaciones y una profundidad máxima de treinta niveles.
+
+```{r}
+#Especificaciones
+arbol_spec <- decision_tree() |>
+    set_engine("rpart") |>
+    set_mode("classification")
+
+set.seed(123)
+
+arbol_fit <- arbol_spec |>
+    fit(EsAbandono ~ ., data = df_train )
+
+#Maximal
+arbol_max <- decision_tree(cost_complexity = 0, min_n = 2, tree_depth = 30) |>
+    set_engine("rpart") |>
+    set_mode("classification") |>
+    fit(EsAbandono ~ ., data = df_train)
+arbol_max |>
+    extract_fit_engine() |>
+    rpart.plot(roundint = FALSE)
+```
+El árbol maximal presenta una estructura mucho más compleja, con una gran cantidad de divisiones y nodos terminales. Esto dificulta visualizar las reglas de clasificación y hace que el modelo sea menos sencillo de interpretar. Por eso, a continuación aplicamos un procedimiento de poda para obtener un árbol más simple.
+
+### Poda del árbol
+
+La poda permite reducir la complejidad del árbol, eliminando particiones que no aportan una mejora suficiente en términos de error estimado. Para decidir qué tamaño conservar, se examina la tabla de complejidad (`cptable`) generada durante el ajuste del árbol maximal.
+```{r}
+#Tabla para ver valores para la pode
+cptable <- arbol_max |>
+  extract_fit_engine() |>
+  pluck("cptable") |>
+  as_tibble()
+
+cptable |>
+  rename(
+    Complejidad = CP,
+    `Número de divisiones` = nsplit,
+    `Error relativo` = `rel error`,
+    `Error de validación cruzada` = xerror,
+    `Desvío estándar` = xstd
+  ) |>
+  mutate(
+    across(where(is.numeric), ~ round(.x, 4))
+  ) |>
+  knitr::kable(
+    caption = "Tabla de complejidad del árbol maximal",
+    align = c("c", "c", "c", "c", "c"),
+    format = "html"
+  ) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed"),
+    full_width = FALSE,
+    position = "center",
+    font_size = 13
+  )
+```
+
+En esta tabla, `CP` representa el parámetro de complejidad asociado a cada subárbol. Por su parte, `xerror` corresponde al error relativo estimado mediante validación cruzada y `xstd` a su error estándar. Estos valores permiten comparar árboles de distinta complejidad teniendo en cuenta su capacidad de generalización.
+
+También se utiliza el gráfico de complejidad para visualizar cómo varía el error estimado a medida que cambia el tamaño del árbol.
+
+```{r}
+arbol_max |>
+    extract_fit_engine() |>
+    plotcp()
+```
+Se observa que el error disminuye considerablemente al pasar del árbol más grande a uno mucho más pequeño, y luego comienza a aumentar a medida que se incorporan más divisiones.
+
+La línea punteada representa el umbral utilizado por la regla de un error estándar (1-SE). Este criterio permite seleccionar un árbol más sencillo cuyo error estimado se mantenga dentro de ese límite. A continuación, aplicamos esta regla para determinar el parámetro de complejidad y obtener el árbol podado.
+
+```{r}
+set.seed(123)
+umbral <- cptable |>
+    slice_min(xerror, n = 1, with_ties = FALSE) |>
+    mutate(umbral = xerror + xstd) |>
+    pull(umbral)
+
+cp_1se <- cptable |>
+    filter(xerror <= umbral) |>
+    slice_max(CP, n = 1) |> # el más chico que cumple = el de mayor CP
+    pull(CP)
+
+arbol_podado <- arbol_max |>
+    extract_fit_engine() |>
+    rpart::prune(cp = cp_1se)
+```
+
+Finalmente, se representa el árbol obtenido luego de aplicar la poda.
+
+```{r}
+rpart.plot(arbol_podado, roundint = FALSE)
+```
+El árbol podado realiza una única división a partir de la variable `act_2022`, separando a los estudiantes en dos grupos. Para aquellos con `act_2022 = 0`, la clasificación corresponde a abandono (`EsAbandono = 1`), mientras que para quienes presentan un valor distinto de cero, el modelo predice que no abandonan (`EsAbandono = 0`).
+
+El primer grupo representa el 32% de las observaciones, mientras que el segundo concentra el 68%. De esta manera, el árbol reduce considerablemente la cantidad de divisiones respecto al árbol maximal y permite resumir la clasificación mediante una regla sencilla basada en `act_2022`.
+
+## Comparaciones de arboles
+
+Una vez obtenido el árbol podado podemos compararlo con el árbol inicial ajustado mediante `tidymodels`. Ambos utilizan `act_2022` como primera variable de división, pero presentan diferencias en la cantidad de particiones y en las reglas de clasificación que generan.
+
+Mientras que el árbol inicial continúa dividiendo las observaciones según otras características académicas y sociodemográficas, el árbol podado conserva únicamente la primera partición. Esto permite obtener una representación mucho más sencilla del problema.
+Para evaluar si las divisiones adicionales del árbol inicial aportan una mejora, comparamos ambos modelos sobre el mismo conjunto de prueba.
+
+### Evaluación de los modelos
+
+Primero, obtenemos las predicciones de ambos árboles sobre `df_test`. Para el árbol inicial utilizamos `augment()`, mientras que para el árbol podado obtenemos directamente las clases y probabilidades predichas mediante `predict()`.
+
+```{r}
+# Predicciones del árbol inicial
+pred_inicial <- arbol_fit |>
+    augment(new_data = df_test) |>
+    select(EsAbandono, .pred_class, .pred_1) |>
+    mutate(modelo = "Árbol inicial")
+
+set.seed(123)
+# Predicciones del árbol podado
+prob_podado <- predict(
+    arbol_podado,
+    newdata = df_test,
+    type = "prob"
+)
+
+clase_podado <- predict(
+    arbol_podado,
+    newdata = df_test,
+    type = "class"
+)
+
+pred_podado <- tibble(
+    EsAbandono = df_test$EsAbandono,
+    .pred_class = clase_podado,
+    .pred_1 = prob_podado[, "1"],
+    modelo = "Árbol podado"
+)
+
+# Unificamos las predicciones
+predicciones_arboles <- bind_rows(
+    pred_inicial,
+    pred_podado
+) |>
+    mutate(
+        .pred_class = factor(
+            .pred_class,
+            levels = levels(df_test$EsAbandono)
+        )
+    )
+```
+
+A partir de estas predicciones calculamos las métricas de clasificación utilizadas anteriormente: *accuracy*, sensibilidad y especificidad. También incorporamos el AUC, que permite evaluar la capacidad de los modelos para distinguir entre ambas clases considerando distintos puntos de corte.
+
+```{r}
+# Métricas de clasificación
+metricas_arbol <- metric_set(accuracy, sens, spec)
+
+evaluar_arbol <- function(datos) {
+    metricas <- metricas_arbol(
+        datos,
+        truth = EsAbandono,
+        estimate = .pred_class,
+        event_level = "first"
+    )
+
+    auc <- roc_auc(
+        datos,
+        truth = EsAbandono,
+        .pred_1,
+        event_level = "first"
+    )
+
+    bind_rows(metricas, auc)
+}
+
+resultados_arboles <- predicciones_arboles |>
+    group_by(modelo) |>
+    group_modify(~ evaluar_arbol(.x)) |>
+    ungroup() |>
+    select(modelo, .metric, .estimate) |>
+    pivot_wider(
+        names_from = .metric,
+        values_from = .estimate
+    ) |>
+    rename(
+        Accuracy = accuracy,
+        Sensibilidad = sens,
+        Especificidad = spec,
+        AUC = roc_auc
+    )
+
+knitr::kable(
+    resultados_arboles,
+    digits = 3,
+    caption = "Desempeño de los árboles de clasificación en el conjunto de prueba"
+)
+```
+La comparación muestra que el árbol podado obtiene una mayor *accuracy* (0,836) y especificidad (0,944), mientras que el árbol inicial alcanza una sensibilidad superior (0,720 frente a 0,680).
+
+En términos de capacidad de discriminación, ambos modelos presentan valores de AUC prácticamente iguales (0,814 y 0,812, respectivamente). Esto sugiere que la reducción de la complejidad del árbol no implica una pérdida considerable de su capacidad de discriminación en el conjunto de prueba.
+
+En este sentido, el árbol podado ofrece una estructura más sencilla e interpretable, además de una mayor proporción de observaciones correctamente clasificadas. Sin embargo, el árbol inicial identifica una mayor proporción de estudiantes que abandonan. La elección entre ambos dependerá de la importancia relativa que se otorgue a la detección del abandono y a la simplicidad del modelo.
+
+# Métodos de agregación de árboles
+
+## Bagging
+
+Una de las limitaciones de los árboles de clasificación
+es su elevada varianza, ya que pequeñas modificaciones
+en los datos de entrenamiento pueden generar cambios
+considerables en la estructura del árbol.
+
+El método Bagging (*Bootstrap Aggregating*) busca reducir
+esta variabilidad mediante la construcción de múltiples
+árboles ajustados sobre muestras bootstrap del conjunto
+de entrenamiento, agregando posteriormente sus
+predicciones.
+
+En esta sección ajustamos un modelo Bagging compuesto
+por 500 árboles, considerando todos los predictores
+disponibles como candidatos en cada división.
+
+Para su implementación utilizamos `tidymodels` con el
+motor `ranger`, siguiendo la metodología presentada en
+el laboratorio de árboles y bosques aleatorios.
+
+
+```{r}
+set.seed(123)
+
+bagging_spec <- rand_forest(
+    mtry = .cols(),
+    trees = 500
+) |>
+    set_engine("ranger") |>
+    set_mode("classification")
+
+bagging_fit <- bagging_spec |>
+    fit(EsAbandono ~ ., data = df_train)
+```
+
+Para evaluar la capacidad predictiva del modelo Bagging,
+obtenemos las clases y probabilidades predichas sobre
+el conjunto de prueba, utilizando las mismas métricas
+de clasificación consideradas para los árboles
+individuales.
+
+```{r}
+set.seed(123)
+
+pred_bagging <- bagging_fit |>
+  augment(new_data = df_test) |>
+  select(EsAbandono, .pred_class, .pred_1) |>
+  mutate(modelo = "Bagging")
+
+evaluar_arbol(pred_bagging) |>
+  knitr::kable(
+    caption = "Métricas de evaluación del modelo Bagging",
+    format = "html",
+    digits = 4,
+    align = "c"
+  ) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed"),
+    full_width = FALSE,
+    position = "center",
+    font_size = 13
+  )
+```
+```{r}
+resultados_bagging <- evaluar_arbol(pred_bagging) |>
+    select(.metric, .estimate) |>
+    pivot_wider(
+        names_from = .metric,
+        values_from = .estimate
+    ) |>
+    rename(
+        Accuracy = accuracy,
+        Sensibilidad = sens,
+        Especificidad = spec,
+        AUC = roc_auc
+    ) |>
+    mutate(modelo = "Bagging")
+
+comparacion_modelos <- bind_rows(
+    resultados_arboles,
+    resultados_bagging
+)
+```
+
+```{r}
+#| fig-width: 9
+#| fig-height: 5
+#| fig-align: center
+
+comparacion_modelos |>
+    select(modelo, Sensibilidad, AUC) |>
+    mutate(
+        modelo = factor(
+            modelo,
+            levels = c("Árbol inicial", 
+                       "Árbol podado", 
+                       "Bagging")
+        )
+    ) |>
+    pivot_longer(
+        cols = c(Sensibilidad, AUC),
+        names_to = "Metrica",
+        values_to = "Valor"
+    ) |>
+    ggplot(aes(x = modelo, y = Valor, fill = Metrica)) +
+    geom_col(
+        position = position_dodge(width = 0.75),
+        width = 0.65
+    ) +
+    geom_text(
+        aes(label = sprintf("%.3f", Valor)),
+        position = position_dodge(width = 0.75),
+        vjust = -0.5,
+        size = 3.8
+    ) +
+    scale_fill_manual(
+        values = c(
+            "Sensibilidad" = "#4682B4",
+            "AUC" = "#2A9D8F"
+        )
+    ) +
+    scale_y_continuous(
+        limits = c(0, 1.05),
+        breaks = seq(0, 1, 0.2),
+        labels = scales::label_percent()
+    ) +
+    labs(
+        title = "Comparación de modelos basados en árboles",
+        subtitle = "Desempeño sobre el conjunto de prueba",
+        x = NULL,
+        y = "Valor de la métrica",
+        fill = NULL
+    ) +
+    theme_minimal(base_size = 12) +
+    theme(
+        legend.position = "bottom",
+        panel.grid.major.x = element_blank(),
+        panel.grid.minor = element_blank(),
+        plot.title = element_text(face = "bold")
+    )
+```
+
+Los resultados muestran que el modelo Bagging presenta un desempeño aceptable sobre el conjunto de prueba, alcanzando una *accuracy* de 0,798, una sensibilidad de 0,720 y una especificidad de 0,852. Por su parte, el AUC es de 0,870, lo que refleja una buena capacidad para discriminar entre estudiantes que abandonan y aquellos que continúan sus estudios.
+
+Al comparar su desempeño con el de los árboles individuales, se observa que Bagging alcanza una sensibilidad de 0,720, igual a la del árbol inicial y superior a la del árbol podado (0,680). En cuanto al AUC, obtiene un valor de 0,870, superior al de ambos árboles, cuyos valores son 0,814 y 0,812, respectivamente.
+
+Estos resultados son consistentes con la motivación del método Bagging, que busca reducir la variabilidad de los árboles individuales mediante la agregación de múltiples modelos.
+
+Dado que el objetivo del trabajo es identificar estudiantes en riesgo de desvinculación académica, resulta relevante que Bagging mantenga una sensibilidad superior a la del árbol podado, ya que identifica correctamente una mayor proporción de los estudiantes que efectivamente abandonan. Sin embargo, esta mejora debe evaluarse considerando también la especificidad y la *accuracy* del modelo.
+
+## Random Forest
+
+Random Forest constituye una extensión del método Bagging que incorpora una fuente adicional de aleatoriedad durante la construcción de los árboles.
+
+Mientras que en Bagging se consideran todos los predictores disponibles como candidatos en cada división, en Random Forest se selecciona aleatoriamente un subconjunto de ellos en cada nodo.
+
+Esta modificación busca reducir la correlación entre los árboles que conforman el bosque y, por consiguiente, reducir la varianza de la predicción agregada.
+
+En primer lugar, ajustamos un Random Forest utilizando 500 árboles y los restantes hiperparámetros por defecto. Posteriormente, evaluamos su desempeño y lo comparamos con los modelos ajustados anteriormente.
+
+
+```{r}
+set.seed(123)
+
+rf_spec <- rand_forest(
+    trees = 500
+) |>
+    set_engine("ranger") |>
+    set_mode("classification")
+
+rf_fit <- rf_spec |>
+    fit(EsAbandono ~ ., data = df_train)
+```
+
+```{r}
+rf_fit |>
+    extract_fit_engine() |>
+    pluck("mtry")
+```
+```{r}
+pred_rf <- rf_fit |>
+    augment(new_data = df_test) |>
+    select(EsAbandono, .pred_class, .pred_1) |>
+    mutate(modelo = "Random Forest")
+
+evaluar_arbol(pred_rf)
+```
+Random Forest alcanza una *accuracy* de 0,814, una sensibilidad de 0,760 y una especificidad de 0,852.
+
+En comparación con Bagging, presenta una mejora tanto en la proporción de observaciones correctamente clasificadas como en la sensibilidad, manteniendo la misma especificidad.
+
+Asimismo, alcanza un AUC de 0,880, superior al de Bagging (0,870) y al de los árboles individuales. Estos resultados muestran que Random Forest presenta el mejor desempeño observado entre los métodos basados en árboles en términos de sensibilidad y capacidad de discriminación.
+
+Dado que el objetivo del trabajo consiste en identificar estudiantes en riesgo de desvinculación académica, se destaca que Random Forest logra detectar correctamente al 76% de los estudiantes que abandonan sus estudios.
+
+```{r}
+resultados_rf <- evaluar_arbol(pred_rf) |>
+    select(.metric, .estimate) |>
+    pivot_wider(
+        names_from = .metric,
+        values_from = .estimate
+    ) |>
+    rename(
+        Accuracy = accuracy,
+        Sensibilidad = sens,
+        Especificidad = spec,
+        AUC = roc_auc
+    ) |>
+    mutate(modelo = "Random Forest")
+
+comparacion_modelos <- bind_rows(
+    resultados_arboles,
+    resultados_bagging,
+    resultados_rf
+)
+```
+
+
+```{r}
+resultados_bagging <- evaluar_arbol(pred_bagging) |>
+    select(.metric, .estimate) |>
+    pivot_wider(
+        names_from = .metric,
+        values_from = .estimate
+    ) |>
+    rename(
+        Accuracy = accuracy,
+        Sensibilidad = sens,
+        Especificidad = spec,
+        AUC = roc_auc
+    ) |>
+    mutate(modelo = "Bagging")
+
+resultados_rf <- evaluar_arbol(pred_rf) |>
+    select(.metric, .estimate) |>
+    pivot_wider(
+        names_from = .metric,
+        values_from = .estimate
+    ) |>
+    rename(
+        Accuracy = accuracy,
+        Sensibilidad = sens,
+        Especificidad = spec,
+        AUC = roc_auc
+    ) |>
+    mutate(modelo = "Random Forest")
+
+comparacion_modelos <- bind_rows(
+    resultados_arboles,
+    resultados_bagging,
+    resultados_rf
+)
+
+knitr::kable(
+    comparacion_modelos,
+    digits = 3,
+    caption = "Comparación de los modelos basados en árboles"
+)
+```
+
+```{r}
+#| fig-width: 10
+#| fig-height: 5
+#| fig-align: center
+
+comparacion_modelos |>
+    select(modelo, Sensibilidad, AUC) |>
+    mutate(
+        modelo = factor(
+            modelo,
+            levels = c(
+                "Árbol inicial",
+                "Árbol podado",
+                "Bagging",
+                "Random Forest"
+            )
+        )
+    ) |>
+    pivot_longer(
+        cols = c(Sensibilidad, AUC),
+        names_to = "Metrica",
+        values_to = "Valor"
+    ) |>
+    mutate(
+        Metrica = factor(
+            Metrica,
+            levels = c("Sensibilidad", "AUC")
+        )
+    ) |>
+    ggplot(
+        aes(x = modelo, y = Valor, fill = Metrica)
+    ) +
+    geom_col(
+        position = position_dodge(width = 0.75),
+        width = 0.65
+    ) +
+    geom_text(
+        aes(label = sprintf("%.3f", Valor)),
+        position = position_dodge(width = 0.75),
+        vjust = -0.5,
+        size = 3.8
+    ) +
+    scale_fill_manual(
+        values = c(
+            "Sensibilidad" = "#4682B4",
+            "AUC" = "#2A9D8F"
+        )
+    ) +
+    scale_y_continuous(
+        limits = c(0, 1.05),
+        breaks = seq(0, 1, 0.2),
+        labels = scales::label_percent()
+    ) +
+    labs(
+        title = "Comparación de modelos basados en árboles",
+        subtitle = "Desempeño sobre el conjunto de prueba",
+        x = NULL,
+        y = "Valor de la métrica",
+        fill = NULL
+    ) +
+    theme_minimal(base_size = 12) +
+    theme(
+        legend.position = "bottom",
+        panel.grid.major.x = element_blank(),
+        panel.grid.minor = element_blank(),
+        plot.title = element_text(face = "bold")
+    )
+```
+La comparación muestra que el árbol podado obtiene la mayor *accuracy* (0,836) y *especificidad* (0,944), aunque presenta la menor *sensibilidad* (0,680). En cambio, `Random Forest` alcanza la mayor *sensibilidad* (0,760) y el mayor *AUC* (0,880), lo que indica una mejor capacidad para identificar estudiantes que abandonan y discriminar entre ambas clases. `Bagging` mejora el *AUC* respecto a los árboles individuales, pero mantiene los mismos valores de *sensibilidad*, *especificidad* y *accuracy* que el árbol inicial.
+
+En este sentido, no existe un modelo que sea superior en todas las métricas. La elección dependerá de la importancia relativa que se otorgue a identificar correctamente a los estudiantes en riesgo de abandono o a evitar falsas alarmas. Considerando el objetivo del trabajo, Random Forest presenta resultados especialmente interesantes por su mayor *sensibilidad* y capacidad de discriminación.
+
+# Comparación global de los modelos de clasificación
+
+Una vez ajustados y evaluados los distintos modelos, se realiza una comparación global de su desempeño sobre el conjunto de prueba.
+
+Para ello, se consideran las métricas de accuracy, sensibilidad, especificidad y área bajo la curva ROC (AUC), utilizadas a lo largo del trabajo.
+
+Esta comparación permite identificar las fortalezas y limitaciones de cada método, teniendo en cuenta que el objetivo principal consiste en detectar estudiantes en riesgo de desvinculación académica.
+
+```{r}
+resultados_clasificacion <- tabla_metricas |>
+    left_join(
+        tabla_auc |>
+            select(Modelo, roc_auc = .estimate),
+        by = "Modelo"
+    ) |>
+    rename(
+        modelo = Modelo,
+        Accuracy = accuracy,
+        Sensibilidad = sens,
+        Especificidad = spec,
+        AUC = roc_auc
+    )
+
+comparacion_global <- bind_rows(
+    resultados_clasificacion,
+    comparacion_modelos
+) |>
+    select(
+        modelo,
+        Accuracy,
+        Sensibilidad,
+        Especificidad,
+        AUC
+    )
+```
+
+```{r}
+comparacion_global |>
+    mutate(
+        across(
+            c(Accuracy, Sensibilidad, Especificidad, AUC),
+            ~ kableExtra::cell_spec(
+                sprintf("%.3f", .x),
+                format = "html",
+                bold = .x == max(.x, na.rm = TRUE),
+                color = ifelse(
+                    .x == max(.x, na.rm = TRUE),
+                    "#2A9D8F",
+                    "black"
+                )
+            )
+        )
+    ) |>
+    knitr::kable(
+        format = "html",
+        escape = FALSE,
+        col.names = c(
+            "Modelo",
+            "Accuracy",
+            "Sensibilidad",
+            "Especificidad",
+            "AUC"
+        ),
+        caption = "Comparación global de los modelos de clasificación",
+        align = c("l", "c", "c", "c", "c")
+    ) |>
+    kableExtra::kable_styling(
+        bootstrap_options = c(
+            "striped",
+            "hover",
+            "condensed"
+        ),
+        full_width = FALSE,
+        position = "center",
+        font_size = 14
+    )
+```
+
+La comparación global permite observar que los modelos presentan diferentes fortalezas según la métrica considerada. El árbol podado alcanza la mayor *accuracy* (0,836) y especificidad (0,944), mientras que Random Forest presenta la mayor sensibilidad (0,760).
+
+En términos de capacidad de discriminación, KNN obtiene el mayor AUC (0,882), seguido muy de cerca por Random Forest (0,880). Estas diferencias son pequeñas, por lo que no resulta conveniente establecer una superioridad concluyente entre ambos modelos únicamente a partir de esta métrica.
+
+Dado que el objetivo del trabajo consiste en identificar estudiantes en riesgo de desvinculación académica, Random Forest resulta particularmente interesante, ya que combina una elevada capacidad de discriminación con la mayor sensibilidad observada.
+
+Por otra parte, el árbol podado constituye una alternativa de menor complejidad y mayor facilidad de interpretación, aunque presenta una menor capacidad para detectar los casos de abandono. Esto pone de manifiesto la importancia de considerar conjuntamente el desempeño predictivo y la interpretabilidad al momento de seleccionar un modelo.
+
+# Interpretabilidad con `DALEX`
+
+Para el análisis de interpretabilidad se selecciona el modelo de análisis discriminante lineal (LDA), debido a su buen desempeño predictivo y a su estructura relativamente sencilla. Si bien no presenta el mayor AUC entre los modelos evaluados, obtiene un resultado competitivo (0,870), cercano al alcanzado por KNN (0,882).
+
+## Preparación del explainer
+
+`DALEX` trabaja con un objeto llamado *explainer*, que reúne el modelo, los predictores sobre los que se calculan las explicaciones y la variable respuesta. Como el problema es de clasificación, la función de predicción devuelve la probabilidad de la clase `1` (`EsAbandono = 1`).
+
+```{r}
+library(DALEXtra)
+
+# DALEX necesita una predicción numérica: usamos P(EsAbandono = 1).
+prediccion_abandono <- function(modelo, nuevos_datos) {
+  predict(modelo, new_data = nuevos_datos, type = "prob") |>
+    dplyr::pull(.pred_1)
+}
+
+predictores_train <- df_train |>
+  select(-EsAbandono)
+
+set.seed(123)
+explainer_lda <- explain_tidymodels(
+  model = modelo_lda,
+  data = predictores_train,
+  y = as.numeric(as.character(df_train$EsAbandono)),
+  predict_function = prediccion_abandono,
+  label = "LDA",
+  verbose = FALSE
+)
+```
+
+## Dependencia parcial (PDP)
+
+El gráfico de dependencia parcial (*Partial Dependence Plot*, PDP) muestra cómo cambia la predicción promedio cuando se modifica un predictor y se mantienen los demás valores observados. En este caso, la predicción corresponde a la probabilidad estimada de abandono.
+
+A modo de primera exploración, analizamos `creditos_obtenidos`, una variable de trayectoria académica que también fue considerada en el análisis exploratorio.
+
+```{r}
+#| fig-width: 7
+#| fig-height: 4.5
+
+set.seed(123)
+pdp_creditos <- model_profile(
+  explainer_lda,
+  N = 500,
+  variables = "creditos_obtenidos"
+)
+
+plot(pdp_creditos) +
+  labs(
+    title = "Dependencia parcial: créditos obtenidos",
+    x = "Créditos obtenidos",
+    y = "Probabilidad estimada de abandono"
+  ) +
+  theme_minimal(base_size = 12)
+```
+La curva representa el promedio de las probabilidades predichas al fijar distintos valores de `creditos_obtenidos` para las observaciones del conjunto de entrenamiento. Se observa una relación positiva entre los créditos obtenidos y la probabilidad estimada de abandono: esta aumenta aproximadamente de 0,36 a 0,47 a medida que se incrementan los créditos.
+
+Sin embargo, este resultado resulta llamativo, ya que al analizar las tasas de abandono observadas en los datos encontramos la tendencia contraria, con menores tasas de abandono entre los estudiantes que acumularon más créditos.
+```{r}
+df_train |>
+  filter(!is.na(creditos_obtenidos)) |>
+  mutate(grupo_creditos = ntile(creditos_obtenidos, 5)) |>
+  group_by(grupo_creditos) |>
+  summarise(
+    cantidad = n(),
+    creditos_min = min(creditos_obtenidos),
+    creditos_max = max(creditos_obtenidos),
+    tasa_abandono = mean(as.character(EsAbandono) == "1"),
+    .groups = "drop"
+  ) |>
+  mutate(
+    tasa_abandono = round(tasa_abandono, 3)
+  ) |>
+  knitr::kable(
+    col.names = c(
+      "Grupo de créditos",
+      "Cantidad de estudiantes",
+      "Créditos mínimos",
+      "Créditos máximos",
+      "Tasa de abandono"
+    ),
+    caption = "Tasa de abandono según cantidad de créditos obtenidos",
+    align = c("c", "c", "c", "c", "c"),
+    format = "html"
+  ) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed"),
+    full_width = FALSE,
+    position = "center",
+    font_size = 13
+  )
+```
+
+Esta discrepancia sugiere que la relación mostrada por el PDP podría estar influida por la correlación entre los predictores, por lo que será necesario contrastarla con otros métodos de interpretabilidad.
+
+El gráfico con `geom_rug()` permite además identificar en qué zonas del predictor se concentran las observaciones disponibles.
+
+```{r}
+#| fig-width: 7
+#| fig-height: 4.5
+
+pdp_creditos_rug <- plot(pdp_creditos) +
+  geom_rug(
+    data = df_train,
+    aes(x = creditos_obtenidos),
+    inherit.aes = FALSE,
+    alpha = 0.15
+  ) +
+  labs(
+    title = "Dependencia parcial y distribución de los datos",
+    x = "Créditos obtenidos",
+    y = "Probabilidad estimada de abandono"
+  ) +
+  theme_minimal(base_size = 12)
+
+pdp_creditos_rug
+```
+Las marcas sobre el eje horizontal permiten observar cómo se distribuyen las observaciones según la cantidad de créditos obtenidos. Se aprecia que hay estudiantes a lo largo de prácticamente todo el rango representado, aunque las observaciones son menos frecuentes en los valores más elevados. Esto permite identificar las regiones en las que la curva PDP se apoya en una mayor o menor cantidad de datos.
+
+## Curvas ICE
+
+El PDP resume el comportamiento promedio y puede ocultar diferencias entre observaciones. Las curvas ICE (*Individual Conditional Expectation*) muestran la evolución de la predicción para cada estudiante de la muestra al modificar el predictor de interés.
+
+```{r}
+#| fig-width: 7
+#| fig-height: 4.5
+
+set.seed(123)
+ice_creditos <- model_profile(
+  explainer_lda,
+  N = 500,
+  variables = "creditos_obtenidos"
+)
+
+plot(ice_creditos, geom = "profiles") +
+  labs(
+    title = "Curvas ICE: créditos obtenidos",
+    x = "Créditos obtenidos",
+    y = "Probabilidad estimada de abandono"
+  ) +
+  theme_minimal(base_size = 12)
+```
+
+Cada línea fina corresponde a un estudiante y la línea más destacada representa el PDP. 
+Se observa que la mayoría de las curvas presentan una tendencia creciente, aunque existe una importante variabilidad entre estudiantes. Esto indica que el efecto de los créditos sobre la probabilidad estimada de abandono no es igual para todos los perfiles. Si bien la tendencia promedio coincide con la observada en el PDP, las curvas individuales muestran una mayor heterogeneidad en las predicciones del modelo.
+
+## ICE centrado
+
+Para comparar mejor las formas de las curvas, centramos cada ICE restándole su predicción en un mismo punto de referencia. Así se elimina el nivel inicial de cada estudiante y se observa cuánto cambia su probabilidad estimada respecto de ese punto.
+
+```{r}
+#| fig-width: 7
+#| fig-height: 4.5
+
+ice_creditos_centrado <- as_tibble(ice_creditos$cp_profiles) |>
+  group_by(`_ids_`) |>
+  mutate(
+    yhat_c = `_yhat_` - `_yhat_`[which.min(creditos_obtenidos)]
+  ) |>
+  ungroup()
+
+pdp_creditos_centrado <- ice_creditos_centrado |>
+  group_by(creditos_obtenidos) |>
+  summarise(yhat_c = mean(yhat_c), .groups = "drop")
+
+ggplot(ice_creditos_centrado,
+       aes(x = creditos_obtenidos, y = yhat_c)) +
+  geom_line(aes(group = `_ids_`), alpha = 0.08, color = "gray50") +
+  geom_line(
+    data = pdp_creditos_centrado,
+    aes(x = creditos_obtenidos, y = yhat_c),
+    color = "midnightblue",
+    linewidth = 1.2
+  ) +
+  labs(
+    title = "ICE centrado: créditos obtenidos",
+    x = "Créditos obtenidos",
+    y = "Cambio en la probabilidad estimada respecto del valor mínimo"
+  ) +
+  theme_minimal(base_size = 12)
+```
+
+El gráfico muestra los cambios en la probabilidad estimada de abandono para cada estudiante respecto a la predicción correspondiente al valor mínimo de créditos obtenidos. Las líneas grises representan los cambios individuales y la línea azul su promedio.
+
+Se observa una tendencia creciente, aunque con diferencias importantes entre estudiantes. Mientras que para algunos el aumento de créditos modifica poco la probabilidad estimada, para otros el incremento es considerable. Esto evidencia que el efecto de los créditos obtenidos varía según las características de cada estudiante y que el promedio del PDP oculta parte de esa heterogeneidad.
+
+## Predictores correlacionados: M-plot y ALE
+
+Como se observó anteriormente, el PDP muestra una relación creciente entre los créditos obtenidos y la probabilidad estimada de abandono, aunque esta tendencia no coincide con la relación observada directamente en los datos. Una posible explicación es la presencia de correlaciones entre los predictores.
+
+El PDP modifica el valor de un predictor y calcula las predicciones manteniendo los valores observados de los demás. Cuando existen predictores correlacionados, este procedimiento puede generar combinaciones de características poco frecuentes o incluso poco realistas, lo que puede afectar la interpretación de la curva.
+
+Para explorar esta situación, analizamos la correlación de `creditos_obtenidos` con los restantes predictores numéricos:
+
+```{r}
+#| label: tbl-correlaciones-creditos
+
+correlaciones_creditos <- df_train |>
+  select(where(is.numeric)) |>
+  cor(use = "pairwise.complete.obs") |>
+  as.data.frame() |>
+  tibble::rownames_to_column("variable") |>
+  select(variable, correlacion = creditos_obtenidos) |>
+  filter(variable != "creditos_obtenidos") |>
+  arrange(desc(abs(correlacion)))
+
+correlaciones_creditos |>
+  mutate(correlacion = round(correlacion, 3)) |>
+  knitr::kable(
+    col.names = c("Variable", "Correlación"),
+    caption = "Correlación de los predictores con los créditos obtenidos",
+    align = c("l", "c"),
+    format = "html"
+  ) |>
+  kableExtra::kable_styling(
+    bootstrap_options = c("striped", "hover", "condensed"),
+    full_width = FALSE,
+    position = "center",
+    font_size = 13
+  )
+```
+
+Los resultados muestran que `creditos_obtenidos` presenta asociaciones positivas importantes con varias variables de trayectoria académica. Se destaca la correlación con `r_rendidas` (0,673) y con las cantidades de asignaturas aprobadas en distintos semestres, cuyas correlaciones se encuentran aproximadamente entre 0,52 y 0,69. En cambio, la correlación con `r_reprobaciones` es prácticamente nula (-0,038).
+
+Estas asociaciones indican que los créditos obtenidos están relacionados con otras características del recorrido académico. Por lo tanto, al construir el PDP, modificar los créditos manteniendo constantes los demás predictores puede generar combinaciones de características poco frecuentes en los datos. Esto podría influir en la tendencia creciente observada y motiva la comparación con el M-plot y el ALE.
+
+Dadas las correlaciones que presenta `creditos_obtenidos` con otros predictores de trayectoria académica, resulta conveniente comparar la dependencia parcial con otros métodos de interpretabilidad. Para ello, se utilizan el M-plot (*Marginal Plot*) y el ALE (*Accumulated Local Effects*), que permiten analizar la relación entre el predictor y las probabilidades estimadas considerando la distribución de los datos. A continuación, se comparan los resultados obtenidos mediante los tres métodos para evaluar si las tendencias observadas se mantienen o presentan diferencias.
+
+```{r}
+#| fig-width: 9
+#| fig-height: 4.5
+
+set.seed(123)
+mplot_creditos <- model_profile(
+  explainer_lda,
+  N = 500,
+  variables = "creditos_obtenidos",
+  type = "conditional"
+)
+
+set.seed(123)
+ale_creditos <- model_profile(
+  explainer_lda,
+  N = 500,
+  variables = "creditos_obtenidos",
+  type = "accumulated"
+)
+
+comparar_perfiles <- function(...) {
+  perfiles <- list(...)
+  for (nombre in names(perfiles)) {
+    perfiles[[nombre]]$agr_profiles$`_label_` <- nombre
+  }
+  do.call(plot, unname(perfiles))
+}
+
+comparar_perfiles(
+  PDP = pdp_creditos,
+  `M-plot` = mplot_creditos,
+  ALE = ale_creditos
+)
+```
+
+Se observan diferencias importantes entre los tres métodos. El *PDP* y el *ALE* presentan una tendencia creciente: a medida que aumentan los créditos obtenidos, también aumenta la probabilidad estimada de abandono. En cambio, el *M-plot* muestra un comportamiento contrario, con una disminución marcada de la probabilidad hasta aproximadamente los 250 créditos, seguida de un leve incremento.
+
+Esta diferencia resulta interesante, ya que los métodos consideran de distinta manera la distribución de los predictores. Mientras que el *PDP* modifica los créditos manteniendo constantes los demás predictores, el *M-plot* considera observaciones con valores similares del predictor y el *ALE* acumula los efectos locales dentro de los intervalos.
+
+# Conclusiones
+
+Recapitulando el trayecto recorrido para realizar este trabajo, nos gustaría concluir sobre los resultados obtenidos y algunas de las cosas que fuimos encontrando a lo largo del análisis.
+
+En primer lugar, la exploración de los datos nos permitió conocer mejor la información con la que estábamos trabajando, observar cómo se comportaban las variables y qué relaciones podían existir entre ellas. También nos encontramos con variables que aportaban información muy similar, por lo que tuvimos que tomar decisiones sobre cuáles mantener y cuáles quitar. En particular, analizamos las correlaciones entre las variables numéricas y la asociación entre las categóricas, buscando evitar incluir variables que terminaran aportando prácticamente la misma información al modelo.
+
+Luego, al comenzar con el modelado, pudimos observar que no existe un único modelo que se destaque en todos los aspectos. Cada uno presentó fortalezas diferentes según la métrica considerada. Mientras que el árbol podado obtuvo la mayor *accuracy* y *specificity*, Random Forest alcanzó la mayor sensibilidad y KNN presentó el *AUC* más elevado. Esto nos permitió entender que la elección de un modelo no depende solamente de qué tan bien clasifica en términos generales, sino también de qué errores nos interesa evitar.
+
+En nuestro caso, como el objetivo es identificar estudiantes que se encuentran en riesgo de abandonar sus estudios, consideramos especialmente importante la sensibilidad. Desde esta perspectiva, Random Forest resulta una alternativa interesante, ya que logró identificar correctamente una mayor proporción de los estudiantes que efectivamente abandonaron. Además, presentó una capacidad de discriminación muy cercana a la de KNN. De todas formas, esto no significa que sea necesariamente el mejor modelo en cualquier contexto, sino que sus características parecen adecuarse mejor al objetivo que nos planteamos.
+
+Por otro lado, el análisis de los árboles nos permitió ver cómo la complejidad de un modelo puede influir en su capacidad predictiva y en su facilidad de interpretación. El árbol podado, por ejemplo, resume la clasificación en una regla bastante sencilla basada en la actividad académica durante 2022. Si bien esto facilita su comprensión, también implica dejar de lado información que otros modelos pueden aprovechar para mejorar la detección de los casos de abandono.
+
+Finalmente, la etapa de interpretabilidad nos permitió profundizar en el comportamiento de los predictores y entender que explicar las predicciones de un modelo no siempre es tan sencillo como observar la relación entre una variable y el resultado. Al comparar *PDP*, *ICE*, *M-plot* y *ALE*, encontramos que las conclusiones pueden variar según el método utilizado, especialmente cuando existen predictores correlacionados. Esto nos llevó a ser más cuidadosos al interpretar los resultados y a reconocer la importancia de considerar las relaciones entre las variables.
+
+En definitiva, creemos que el trabajo nos permitió recorrer distintas herramientas de aprendizaje supervisado, comparar sus resultados y, sobre todo, entender que un buen modelo no es necesariamente aquel que obtiene el mejor valor en una métrica, sino aquel cuyo desempeño, complejidad e interpretabilidad se ajustan mejor al problema que buscamos resolver.
+
+# Bilbiografía
+
+```{r}
+paquetes <- c(
+  "DALEX",
+  "DALEXtra",
+  "tidymodels",
+  "tidyverse"
+)
+
+for (paquete in paquetes) {
+  cat("\n\n", paquete, "\n")
+  print(citation(paquete))
+}
+```
+
